@@ -13,7 +13,7 @@
 [![Rust Workspace](https://img.shields.io/badge/Rust-Workspace-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Open Core](https://img.shields.io/badge/License-Open--Core%20(AGPLv3%20%2F%20MIT%2FApache--2.0)-7C3AED)](LICENSE)
 
-[产品预览](#产品预览) · [核心特性](#核心特性) · [架构与协议](#架构与开源许可) · [本地开发与构建](#本地开发与构建) · [合规声明](#合规与免责声明)
+[官网](https://www.geodatamedia.com) · [下载最新版](https://github.com/geodatamedia/datamedia-desktop/releases/latest) · [产品预览](#产品预览) · [核心特性](#核心特性) · [架构与协议](#架构与开源许可) · [本地开发与构建](#本地开发与构建) · [合规声明](#合规与免责声明)
 
 </div>
 
