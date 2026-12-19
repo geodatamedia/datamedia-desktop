@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYyQ0E0NUFFRTJFOTRCQ0EKUldUS1Mrbmlya1hLWXZCWUlOMDhrNExaczVHcmkwTUxTMUVjem9mdVJhVnJWckVYMEF6NlBUV0wK",
+      "endpoints": [
+        "https://github.com/geodatamedia/datamedia-desktop/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "dm-download"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT OR Apache-2.0"
+description = "HTTP 下载引擎与任务编排"
+
+[dependencies]
+aes = "0.8"
+futures-util = "0.3"
+dm-core = { path = "../dm-core" }
+dm-db = { path = "../dm-db" }
+dm-net = { path = "../dm-net" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "socks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }

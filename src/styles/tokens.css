@@ -1,0 +1,133 @@
+:root {
+  --dm-font-sans: "Inter", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei UI", ui-sans-serif, system-ui, sans-serif;
+  --dm-font-display: "Open Sans", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei UI", ui-sans-serif, system-ui, sans-serif;
+  --dm-font-caption: "PT Sans Caption", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei UI", ui-sans-serif, system-ui, sans-serif;
+  --dm-font-mono: "Fragment Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root,
+[data-theme="dark"] {
+  --dm-bg: #0b1224;
+  --dm-sidebar-bg: rgba(11, 18, 36, 0.92);
+  --dm-surface: #111b32;
+  --dm-surface-solid: #111b32;
+  --dm-surface-elevated: #17233e;
+  --dm-surface-hover: #1c2a49;
+  --dm-surface-glass: rgba(17, 27, 50, 0.86);
+  --dm-border: rgba(173, 190, 255, 0.11);
+  --dm-border-strong: rgba(135, 146, 255, 0.28);
+  --dm-text: #edf3ff;
+  --dm-text-secondary: #9aaaca;
+  --dm-text-muted: #7181a3;
+  --dm-accent: #8792ff;
+  --dm-accent-hover: #a3acff;
+  --dm-accent-soft: rgba(135, 146, 255, 0.16);
+  --dm-accent-border: rgba(135, 146, 255, 0.34);
+  --dm-coral: #ff855d;
+  --dm-coral-soft: rgba(255, 133, 93, 0.16);
+  --dm-coral-border: rgba(255, 133, 93, 0.34);
+  --dm-gold: #f0ad58;
+  --dm-gold-soft: rgba(240, 173, 88, 0.16);
+  --dm-silver: #cbd5e1;
+  --dm-bronze: #f0ad58;
+  --dm-success: #43c5a9;
+  --dm-success-soft: rgba(67, 197, 169, 0.16);
+  --dm-warning: #f0ad58;
+  --dm-warning-soft: rgba(240, 173, 88, 0.16);
+  --dm-danger: #ff7893;
+  --dm-danger-soft: rgba(255, 120, 147, 0.16);
+  --dm-shadow-card: 0 12px 32px rgba(0, 0, 0, 0.28);
+  --dm-shadow-sidebar: 0 16px 42px rgba(0, 0, 0, 0.36);
+  --dm-shadow-poster: 0 14px 28px -10px rgba(0, 0, 0, 0.72);
+  --dm-spotlight-scrim: linear-gradient(115deg, rgba(11, 18, 36, 0.95) 15%, rgba(11, 18, 36, 0.8) 60%, rgba(11, 18, 36, 0.93) 100%);
+  --dm-skeleton: #1b2a4a;
+  --dm-skeleton-shine: #273858;
+  --dm-scrollbar: rgba(173, 190, 255, 0.16);
+  --dm-scrollbar-hover: rgba(135, 146, 255, 0.32);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --dm-bg: #f9f5f1;
+  --dm-sidebar-bg: rgba(255, 253, 251, 0.9);
+  --dm-surface: rgba(255, 255, 255, 0.88);
+  --dm-surface-solid: #ffffff;
+  --dm-surface-elevated: #f3eee9;
+  --dm-surface-hover: #eee7e2;
+  --dm-surface-glass: rgba(255, 253, 251, 0.86);
+  --dm-border: rgba(46, 42, 66, 0.09);
+  --dm-border-strong: rgba(89, 52, 197, 0.24);
+  --dm-text: #2e2a42;
+  --dm-text-secondary: #685f70;
+  --dm-text-muted: #8b828f;
+  --dm-accent: #5934c5;
+  --dm-accent-hover: #4927b4;
+  --dm-accent-soft: rgba(89, 52, 197, 0.11);
+  --dm-accent-border: rgba(89, 52, 197, 0.24);
+  --dm-coral: #ff765d;
+  --dm-coral-soft: rgba(255, 118, 93, 0.14);
+  --dm-coral-border: rgba(255, 118, 93, 0.32);
+  --dm-gold: #c9781b;
+  --dm-gold-soft: rgba(201, 120, 27, 0.14);
+  --dm-silver: #685f70;
+  --dm-bronze: #b84b15;
+  --dm-success: #2c9d77;
+  --dm-success-soft: rgba(44, 157, 119, 0.14);
+  --dm-warning: #c9781b;
+  --dm-warning-soft: rgba(201, 120, 27, 0.14);
+  --dm-danger: #d54765;
+  --dm-danger-soft: rgba(213, 71, 101, 0.12);
+  --dm-shadow-card: 0 8px 24px rgba(65, 48, 85, 0.07);
+  --dm-shadow-sidebar: 0 16px 42px rgba(65, 48, 85, 0.1);
+  --dm-shadow-poster: 0 14px 28px -8px rgba(65, 48, 85, 0.2);
+  --dm-spotlight-scrim: linear-gradient(115deg, rgba(249, 245, 241, 0.96) 18%, rgba(249, 245, 241, 0.86) 62%, rgba(249, 245, 241, 0.95) 100%);
+  --dm-skeleton: #ece5df;
+  --dm-skeleton-shine: #f7f2ed;
+  --dm-scrollbar: rgba(46, 42, 66, 0.16);
+  --dm-scrollbar-hover: rgba(89, 52, 197, 0.32);
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root,
+.ant-app {
+  height: 100%;
+  margin: 0;
+  background: var(--dm-bg);
+  color: var(--dm-text);
+  font-family: var(--dm-font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--dm-scrollbar);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--dm-scrollbar-hover);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+

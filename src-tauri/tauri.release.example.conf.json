@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE_WITH_YOUR_TAURI_SIGNING_PUBLIC_KEY",
+      "endpoints": ["https://your-update-host.example.com/desktop/latest.json"],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "name": "datamedia-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "desktop": "tauri dev",
+    "setup:mac": "bash scripts/setup-mac-sidecars.sh",
+    "setup:mac:arm64": "bash scripts/setup-mac-sidecars.sh arm64",
+    "setup:mac:x64": "bash scripts/setup-mac-sidecars.sh x64",
+    "setup:mac:all": "bash scripts/setup-mac-sidecars.sh all",
+    "setup:win": "node scripts/setup-win-sidecars.js",
+    "setup:linux": "node scripts/setup-linux-sidecars.js",
+    "setup:linux:x64": "node scripts/setup-linux-sidecars.js x64",
+    "setup:linux:arm64": "node scripts/setup-linux-sidecars.js arm64",
+    "stage:bundle-resources": "node scripts/stage-bundle-resources.js",
+    "build:win": "node scripts/with-signing-key.js npm run tauri build -- --config src-tauri/tauri.updater.conf.json",
+    "build:mac:arm64": "bash scripts/setup-mac-sidecars.sh arm64 && DATAMEDIA_MAC_ARCH=arm64 node scripts/with-signing-key.js npm run tauri build -- --target aarch64-apple-darwin --config src-tauri/macos/arm64.conf.json --config src-tauri/tauri.updater.conf.json --bundles app && bash scripts/make-dmg.sh arm64",
+    "build:mac:x64": "bash scripts/setup-mac-sidecars.sh x64 && DATAMEDIA_MAC_ARCH=x64 node scripts/with-signing-key.js npm run tauri build -- --target x86_64-apple-darwin --config src-tauri/macos/x64.conf.json --config src-tauri/tauri.updater.conf.json --bundles app && bash scripts/make-dmg.sh x64",
+    "build:mac": "npm run build:mac:arm64 && npm run build:mac:x64"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^6.3.4",
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-process": "2.4.0",
+    "@tauri-apps/plugin-updater": "2.14.1",
+    "antd": "^6.7.2",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "@vitejs/plugin-react": "^4.6.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

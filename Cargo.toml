@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+  "src-tauri",
+  "crates/dm-core",
+  "crates/dm-db",
+  "crates/dm-net",
+  "crates/dm-download",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 体积向的 release 配置，与 Tauri 官方模板一致。
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

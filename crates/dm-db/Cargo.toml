@@ -1,0 +1,15 @@
+[package]
+name = "dm-db"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT OR Apache-2.0"
+description = "设置和下载任务的 SQLite"
+
+[dependencies]
+dm-core = { path = "../dm-core" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+url = "2"

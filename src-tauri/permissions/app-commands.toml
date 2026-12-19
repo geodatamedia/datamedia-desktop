@@ -1,0 +1,23 @@
+[[permission]]
+identifier = "allow-app-all"
+description = "允许主窗口调用应用全部内置命令"
+commands.allow = [
+  "get_settings",
+  "save_settings",
+  "pick_directory",
+  "probe_url",
+  "start_download",
+  "pause_download",
+  "resume_download",
+  "remove_download",
+  "list_downloads",
+  "reveal_path",
+  "merge_videos",
+  "pick_media_file",
+  "extract_audio_local",
+  "video_to_gif_local",
+  "prepare_audio_for_transcribe",
+  "upload_file_to_presigned_url",
+  "google_oauth_login",
+  "cancel_google_oauth_login",
+]

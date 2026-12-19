@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="dmLightBg" x1="120" y1="60" x2="904" y2="964" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#FAF6F9" />
+    </linearGradient>
+    <radialGradient id="dmLightAura" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(512 512) rotate(90) scale(430)">
+      <stop offset="0%" stop-color="#FFA64D" stop-opacity="0.10" />
+      <stop offset="65%" stop-color="#FF789B" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="dmLightRim" x1="140" y1="60" x2="884" y2="964" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFB480" stop-opacity="0.45" />
+      <stop offset="50%" stop-color="#FF7E9D" stop-opacity="0.38" />
+      <stop offset="100%" stop-color="#FF689D" stop-opacity="0.48" />
+    </linearGradient>
+    <linearGradient id="dmGrad" x1="256" y1="320" x2="768" y2="688" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFAC4B" />
+      <stop offset="52%" stop-color="#FF8373" />
+      <stop offset="100%" stop-color="#FF689D" />
+    </linearGradient>
+  </defs>
+  <rect x="44" y="44" width="936" height="936" rx="228" fill="url(#dmLightBg)" />
+  <rect x="44" y="44" width="936" height="936" rx="228" fill="url(#dmLightAura)" />
+  <rect x="54" y="54" width="916" height="916" rx="218" stroke="url(#dmLightRim)" stroke-width="22" />
+  <path
+    d="M256 688L454.4 320L553.6 518.4L646.4 320L768 688"
+    stroke="url(#dmGrad)"
+    stroke-width="90"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

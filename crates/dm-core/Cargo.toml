@@ -1,0 +1,10 @@
+[package]
+name = "dm-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT OR Apache-2.0"
+description = "数据目录与应用常量"
+
+[dependencies]
+thiserror = "2"
