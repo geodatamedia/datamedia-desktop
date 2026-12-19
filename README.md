@@ -4,48 +4,64 @@
 
 # DataMedia Desktop
 
-**高性能、本地引擎驱动的桌面端片源工作台**
+**短剧解析、免费批量下载与整剧无损合并桌面客户端**
 
-基于 **Tauri v2 + React 19 + Rust** 构建的跨平台桌面应用，集片源浏览、关键词检索、分享链接识别、多线程断点续传下载与本地 FFmpeg 无损合集于一体。
+基于 **Tauri v2 + React 19 + Rust** 构建的跨平台短剧与音视频下载工作台（支持 **macOS / Windows / Linux**）。配合 [DataMedia 在线版](https://www.geodatamedia.com) 网关，支持**红果短剧、河马剧场、西饭短剧**等平台的热播榜单浏览、剧名搜索、分享链接一键解析、多清晰度选集、**免费全集批量下载**与**本地 FFmpeg 无损合并完整剧集 MP4**。
 
+[![Release](https://img.shields.io/github/v/release/geodatamedia/datamedia-desktop?label=Release&color=6366F1)](https://github.com/geodatamedia/datamedia-desktop/releases/latest)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![Rust Workspace](https://img.shields.io/badge/Rust-Workspace-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Open Core](https://img.shields.io/badge/License-Open--Core%20(AGPLv3%20%2F%20MIT%2FApache--2.0)-7C3AED)](LICENSE)
 
-[官网](https://www.geodatamedia.com) · [下载最新版](https://github.com/geodatamedia/datamedia-desktop/releases/latest) · [产品预览](#产品预览) · [核心特性](#核心特性) · [架构与协议](#架构与开源许可) · [本地开发与构建](#本地开发与构建) · [合规声明](#合规与免责声明)
+[官网在线版](https://www.geodatamedia.com) · [下载桌面客户端](https://github.com/geodatamedia/datamedia-desktop/releases/latest) · [产品预览](#产品预览) · [核心特性](#核心特性) · [架构与协议](#架构与开源许可) · [本地开发与构建](#本地开发与构建) · [合规声明](#合规与免责声明)
 
 </div>
 
 ---
 
+## 快速下载
+
+前往 [GitHub Releases](https://github.com/geodatamedia/datamedia-desktop/releases/latest) 选择对应系统安装包即可开箱使用（支持客户端内自动检查更新）：
+
+| 平台 | 安装包 | 说明 |
+| :--- | :--- | :--- |
+| **macOS (Apple Silicon)** | `DataMedia_*_arm64.dmg` | 适用于 M1 / M2 / M3 / M4 芯片 Mac |
+| **macOS (Intel)** | `DataMedia_*_x64.dmg` | 适用于 Intel 芯片 Mac |
+| **Windows (x64)** | `DataMedia_*_x64-setup.exe` | 适用于 Windows 10 / 11 64 位 |
+| **Linux (x64)** | `DataMedia_*_amd64.deb` | 适用于 Ubuntu / Debian 64 位 |
+
+> 网页端（[www.geodatamedia.com](https://www.geodatamedia.com)）支持在线浏览与单集 MP4 下载；桌面端与网页端账号互通（支持手机号、邮箱、Google 登录），提供**免费批量下载、完整剧集无损合并、多线程直连加速与断点续传**。
+
+---
+
 ## 产品预览
 
-> 全新 **Studio** 工作台视觉设计，支持浅色 / 深色双主题切换，本地 Rust 引擎与 FFmpeg 随时待命。
+> 全新 **Studio** 工作台视觉设计，支持浅色 / 深色双主题切换，本地 Rust 下载引擎与 FFmpeg 随时待命。
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/home.jpg" alt="DataMedia 首页工作台" width="100%" />
+      <img src="docs/screenshots/home.jpg" alt="DataMedia 短剧下载工作台首页" width="100%" />
       <br />
       <strong>首页工作台</strong> — 本地引擎状态指示与核心能力快捷入口
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/feed.jpg" alt="片源推荐与榜单" width="100%" />
+      <img src="docs/screenshots/feed.jpg" alt="红果短剧、河马、西饭热播推荐榜单" width="100%" />
       <br />
-      <strong>片源推荐</strong> — 自定义云端榜单、分类筛选与选集抽屉
+      <strong>热播推荐</strong> — 红果短剧、河马、西饭实时榜单、题材筛选与选集批量下载
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/search.jpg" alt="片源检索" width="100%" />
+      <img src="docs/screenshots/search.jpg" alt="短剧关键词片源搜索" width="100%" />
       <br />
-      <strong>片源搜索</strong> — 关键词与热门标签快速定位目标作品
+      <strong>片源搜索</strong> — 跨平台剧名关键词与热门标签快速定位目标短剧
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/link-parse.jpg" alt="分享链接识别" width="100%" />
+      <img src="docs/screenshots/link-parse.jpg" alt="红果短剧分享链接解析下载" width="100%" />
       <br />
-      <strong>链接解析</strong> — 粘贴分享链接或直链地址直达分集列表
+      <strong>链接解析</strong> — 粘贴红果短剧、河马等分享口令、链接或作品 ID 直达全集下载
     </td>
   </tr>
 </table>
@@ -54,16 +70,16 @@
 
 ## 核心特性
 
-- **原生效能桌面体验**
-  基于 **Tauri v2** 与 **Rust** 构建，提供低内存占用的原生窗口与快速冷启动体验；支持 **浅色 / 深色** 双主题以及全链路系统 / 手动 HTTP·SOCKS5 代理配置。
-- **可插拔片源与链接协议**
-  客户端本身不内置任何硬编码片源或抓取策略，而是通过标准化的 HTTP/JSON 接口对接外部自建网关与数据源服务（详见 [docs/SOURCE_PROTOCOL.md](docs/SOURCE_PROTOCOL.md)）。
-- **Rust 多线程断点续传引擎**
-  自研 `dm-download` 任务调度与分片下载引擎，支持队列并发控制、HTTP Range 断点续传、超时重试，以及按调用方显式密钥参数执行本地 **AES-128-CTR** 流式媒体解密与校验。
-- **本地 FFmpeg 无损合集**
-  内置跨平台 FFmpeg / FFprobe sidecar 启动与管理机制，在本地完成多集 MP4 文件的零重编码快速拼接与元数据写入，全程无需云端转码等待。
-- **本地 SQLite 持久化与平滑迁移**
-  `dm-db` 负责本地任务状态、历史记录、设置与会话数据的 SQLite 持久化，内置事务化版本迁移（支持旧版库自动升级及高版本 schema 保护）。
+- **红果短剧 / 河马 / 西饭一站式解析与批量下载**
+  支持分享链接、分享文案与作品 ID 自动识别，支持榜单浏览与关键词搜索，可按区间或全选分集、切换高清清晰度，一键**免费批量下载**。
+- **本地 FFmpeg 免费无损合并完整剧集**
+  内置跨平台 FFmpeg / FFprobe，在本地完成多集短剧 MP4 文件的零重编码极速拼接，一键合并为完整剧集视频，画质零损失、无需云端排队转码。
+- **Rust 多线程高速直连 + 自动代理回退**
+  自研 `dm-download` 多线程分片下载引擎，优先直连拉取，失败自动回退备用线路与签名代理地址；支持 HTTP Range 断点续传、超时重试与本地 **AES-128-CTR** 流式解密，下载速度更快更稳定。
+- **原生轻量体验与自动更新**
+  基于 **Tauri v2** 与 **Rust** 构建，内存占用低、冷启动快；支持 **浅色 / 深色** 双主题、系统 / 手动 HTTP·SOCKS5 代理、应用内签名热更新，以及手机号 / 邮箱 / Google 账号登录。
+- **开放网关协议与本地 SQLite 持久化**
+  客户端本身不包含站点私有抓取规则，通过标准 HTTP/JSON 协议对接云端或自建网关（详见 [docs/SOURCE_PROTOCOL.md](docs/SOURCE_PROTOCOL.md)）；`dm-db` 负责本地下载队列、断点记录与配置持久化。
 
 ---
 
