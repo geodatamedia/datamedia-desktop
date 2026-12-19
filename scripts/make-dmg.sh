@@ -19,7 +19,7 @@ APP="$(ls -d "$BUNDLE"/macos/*.app 2>/dev/null | head -1)"
 NAME="$(basename "$APP" .app)"
 VERSION="$(node -p "require('./package.json').version")"
 mkdir -p "$BUNDLE/dmg"
-DMG="$BUNDLE/dmg/${NAME}_${VERSION}_${ARCH}.dmg"
+DMG="$BUNDLE/dmg/${NAME}_${VERSION}_macos-${ARCH}.dmg"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 ditto "$APP" "$STAGE/$NAME.app"

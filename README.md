@@ -26,10 +26,10 @@
 
 | 平台 | 安装包 | 说明 |
 | :--- | :--- | :--- |
-| **macOS (Apple Silicon)** | `DataMedia_*_arm64.dmg` | 适用于 M1 / M2 / M3 / M4 芯片 Mac |
-| **macOS (Intel)** | `DataMedia_*_x64.dmg` | 适用于 Intel 芯片 Mac |
-| **Windows (x64)** | `DataMedia_*_x64-setup.exe` | 适用于 Windows 10 / 11 64 位 |
-| **Linux (x64)** | `DataMedia_*_amd64.deb` | 适用于 Ubuntu / Debian 64 位 |
+| **macOS (Apple Silicon)** | `DataMedia_*_macos-arm64.dmg` | 适用于 M1 / M2 / M3 / M4 芯片 Mac |
+| **macOS (Intel)** | `DataMedia_*_macos-x64.dmg` | 适用于 Intel 芯片 Mac |
+| **Windows (x64)** | `DataMedia_*_windows-x64-setup.exe` | 适用于 Windows 10 / 11 64 位 |
+| **Linux (x64)** | `DataMedia_*_linux-x64.deb` | 适用于 Ubuntu / Debian 64 位 |
 
 > 网页端（[www.geodatamedia.com](https://www.geodatamedia.com)）支持在线浏览与单集 MP4 下载；桌面端与网页端账号互通（支持手机号、邮箱、Google 登录），提供**免费批量下载、完整剧集无损合并、多线程直连加速与断点续传**。
 
