@@ -46,15 +46,21 @@ try {
   fs.mkdirSync(extractDir, { recursive: true });
 
   if (process.platform === "win32") {
-    execFileSync(
-      "powershell",
-      [
-        "-NoProfile",
-        "-Command",
-        `Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
-      ],
-      { stdio: "inherit" },
-    );
+    try {
+      execFileSync("tar", ["-xf", zipPath, "-C", extractDir], { stdio: "inherit" });
+    } catch {
+      const escapedZip = zipPath.replace(/'/g, "''");
+      const escapedDest = extractDir.replace(/'/g, "''");
+      execFileSync(
+        "powershell",
+        [
+          "-NoProfile",
+          "-Command",
+          `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${escapedZip}', '${escapedDest}')`,
+        ],
+        { stdio: "inherit" },
+      );
+    }
   } else {
     execFileSync("unzip", ["-o", zipPath, "-d", extractDir], { stdio: "inherit" });
   }
