@@ -219,6 +219,7 @@ export interface PlatformInfo {
   id: string;
   label: string;
   ranked: boolean;
+  searchable?: boolean;
   defaultCategory?: string;
   categories?: PlatformCategory[];
 }
@@ -226,16 +227,6 @@ export interface PlatformInfo {
 export interface ParsedWorkRef {
   platform: string;
   id: string;
-}
-
-export interface Capabilities {
-  is_vip: boolean;
-  plan_code?: string;
-  level: number;
-  expires_at?: string | null;
-  max_batch_select: number;
-  free_daily_resolves?: number;
-  features: string[];
 }
 
 export interface WorkHit {
@@ -386,9 +377,12 @@ export function pickVariant(
   plan: MediaPlan,
   qualityKey: string,
 ): PickedVariant {
-  const chosen = (plan.variants ?? []).find(
-    (item) => variantKey(item) === qualityKey,
-  );
+  const variants = plan.variants ?? [];
+  const wantedDef = qualityKey ? qualityKey.split("|")[0] : "";
+  const chosen =
+    variants.find((item) => variantKey(item) === qualityKey) ??
+    (wantedDef ? variants.find((item) => item.definition === wantedDef) : undefined) ??
+    variants[0];
   if (!chosen) {
     return {
       url: plan.url,
@@ -499,33 +493,6 @@ export function resolveMedia(
     { method: "POST" },
     true,
   );
-}
-
-export interface ResolveBatchItem {
-  episode_id: string;
-  ok: boolean;
-  plan?: MediaPlan;
-  error?: string;
-}
-
-export function resolveMediaBatch(
-  platform: string,
-  workId: string,
-  episodeIds: string[],
-): Promise<{ items: ResolveBatchItem[] }> {
-  return apiSend<{ items: ResolveBatchItem[] }>(
-    `/drama/sources/${encodeURIComponent(platform)}/works/${encodeURIComponent(workId)}/resolve-batch`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ episode_ids: episodeIds }),
-    },
-    true,
-  );
-}
-
-export function getCapabilities(): Promise<Capabilities> {
-  return apiSend<Capabilities>("/membership/capabilities", {}, true);
 }
 
 const DEFAULT_API_BASE = (
@@ -931,40 +898,44 @@ export async function logoutAccount(): Promise<Settings> {
 }
 
 export async function fetchMe(): Promise<UserProfile> {
-  const [meRes, caps] = await Promise.all([
-    apiSend<
-      | {
-          user: {
-            id: number;
-            username: string | null;
-            phone?: string;
-            role?: string;
-          };
-        }
-      | {
+  const meRes = await apiSend<
+    | {
+        user: {
           id: number;
           username: string | null;
           phone?: string;
           role?: string;
-        }
-    >("/auth/me", {}, true),
-    getCapabilities().catch(() => ({
-      is_vip: false,
-      plan_code: undefined,
-      level: 0,
-      expires_at: null,
-      max_batch_select: 5,
-      features: ["source.browse"],
-    })),
-  ]);
-  const user = "user" in meRes && meRes.user ? meRes.user : (meRes as UserProfile["user"]);
+          membership_plan_code?: string;
+          membership_expires_at?: string;
+        };
+      }
+    | {
+        id: number;
+        username: string | null;
+        phone?: string;
+        role?: string;
+        membership_plan_code?: string;
+        membership_expires_at?: string;
+      }
+  >("/auth/me", {}, true);
+  const raw = "user" in meRes && meRes.user ? meRes.user : (meRes as UserProfile["user"] & {
+    membership_plan_code?: string;
+    membership_expires_at?: string;
+  });
+  const planCode = (raw.membership_plan_code || "").trim();
+  const isVip = Boolean(planCode && planCode.toLowerCase() !== "free");
   return {
-    user,
+    user: {
+      id: raw.id,
+      username: raw.username,
+      phone: raw.phone,
+      role: raw.role,
+    },
     membership: {
-      is_vip: caps.is_vip,
-      plan_code: caps.plan_code,
-      level: caps.level,
-      expires_at: caps.expires_at ?? undefined,
+      is_vip: isVip,
+      plan_code: planCode || undefined,
+      level: isVip ? 1 : 0,
+      expires_at: raw.membership_expires_at || undefined,
     },
   };
 }

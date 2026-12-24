@@ -6,7 +6,7 @@
 
 **短剧解析、免费批量下载与整剧无损合并桌面客户端**
 
-基于 **Tauri v2 + React 19 + Rust** 构建的跨平台短剧与音视频下载工作台（支持 **macOS / Windows / Linux**）。配合 [DataMedia 在线版](https://www.geodatamedia.com) 网关，支持**红果短剧、河马剧场、西饭短剧**等平台的热播榜单浏览、剧名搜索、分享链接一键解析、多清晰度选集、**免费全集批量下载**与**本地 FFmpeg 无损合并完整剧集 MP4**。
+基于 **Tauri v2 + React 19 + Rust** 构建的跨平台短剧与音视频下载工作台（支持 **macOS / Windows / Linux**）。配合 [DataMedia 在线版](https://www.geodatamedia.com) 网关，支持 **TikTok 短剧（Short Drama）、红果短剧、河马剧场、西饭短剧**等平台的热播榜单浏览、剧名搜索（红果 / 河马 / 西饭）、分享链接一键解析、多清晰度选集、**免费全集批量下载**与**本地 FFmpeg 无损合并完整剧集 MP4**。
 
 [![Release](https://img.shields.io/github/v/release/geodatamedia/datamedia-desktop?label=Release&color=6366F1)](https://github.com/geodatamedia/datamedia-desktop/releases/latest)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)](https://v2.tauri.app/)
@@ -70,8 +70,10 @@
 
 ## 核心特性
 
-- **红果短剧 / 河马 / 西饭一站式解析与批量下载**
-  支持分享链接、分享文案与作品 ID 自动识别，支持榜单浏览与关键词搜索，可按区间或全选分集、切换高清清晰度，一键**免费批量下载**。
+- **TikTok 短剧 / 红果短剧 / 河马 / 西饭一站式解析与批量下载**
+  - 新增支持 **TikTok 短剧（TikTok Short Drama，`https://www.tiktok.com/shortdrama`）**：支持浏览 `Trending` / `New releases` / `Latest` / `All` 实时榜单、题材筛选，以及粘贴 `https://www.tiktok.com/shortdrama/episode/{dramaID}/{ep}` 链接或 `tiktok:{dramaID}` 一键解析全集并下载 MP4（注：TikTok 短剧暂不支持关键词搜索，可通过榜单或链接解析访问）。
+  - 支持红果短剧、河马剧场、西饭短剧分享链接、分享文案与作品 ID 自动识别，支持榜单浏览与关键词搜索。
+  - **批量下载完全免费**：移除客户端侧会员/批量数量限制，选中多集后支持在弹窗内统一选择清晰度，按集循环解析并自动入队下载，清晰度后缀文件自动归入同剧分组便于合并。
 - **本地 FFmpeg 免费无损合并完整剧集**
   内置跨平台 FFmpeg / FFprobe，在本地完成多集短剧 MP4 文件的零重编码极速拼接，一键合并为完整剧集视频，画质零损失、无需云端排队转码。
 - **Rust 多线程高速直连 + 自动代理回退**

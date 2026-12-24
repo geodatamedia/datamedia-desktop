@@ -1,23 +1,20 @@
 import { CloudDownloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Drawer, Flex, Select, Spin, Typography } from "antd";
+import { Alert, App, Button, Drawer, Flex, Modal, Select, Spin, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   episodeDownloadName,
-  getCapabilities,
   getSettings,
   isAuthError,
-  onAuthChange,
   pickVariant,
   resolveMedia,
-  resolveMediaBatch,
   resolvePlanDownloadSources,
   startDownload,
   variantKey,
   variantLabel,
-  type Capabilities,
   type DownloadRow,
   type Episode,
+  type MediaPlan,
   type MediaVariant,
   type Page,
   type WorkDetail,
@@ -61,10 +58,13 @@ export default function WorkDrawer({
   const [quickBusyId, setQuickBusyId] = useState<string | null>(null);
   const [qualities, setQualities] = useState<MediaVariant[]>([]);
   const [qualityKey, setQualityKey] = useState("");
-  const [caps, setCaps] = useState<Capabilities | null>(null);
-  const [authTick, setAuthTick] = useState(0);
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchPicker, setBatchPicker] = useState<{
+    targets: Episode[];
+    firstPlan: MediaPlan;
+  } | null>(null);
+  const [resolvingQuality, setResolvingQuality] = useState(false);
   const lastClickedIndexRef = useRef<number | null>(null);
   const cancelBatchRef = useRef(false);
 
@@ -79,6 +79,8 @@ export default function WorkDrawer({
     setQualities([]);
     setQualityKey("");
     setBatchProgress(null);
+    setBatchPicker(null);
+    setResolvingQuality(false);
     lastClickedIndexRef.current = null;
     cancelBatchRef.current = false;
     if (work && work.episodes.length > 0) {
@@ -100,46 +102,6 @@ export default function WorkDrawer({
       return preferred ? variantKey(preferred) : "";
     });
   }
-
-  useEffect(() => {
-    return onAuthChange(() => setAuthTick((n) => n + 1));
-  }, []);
-
-  useEffect(() => {
-    if (!open || !work) return;
-    const episode = work.episodes.find((item) => !item.locked);
-    let cancelled = false;
-    getSettings()
-      .then((settings) => {
-        if (cancelled) return;
-        if (!settings.accessToken) {
-          setCaps(null);
-          setQualities([]);
-          return;
-        }
-        return getCapabilities().then((loadedCaps) => {
-          if (cancelled) return;
-          setCaps(loadedCaps);
-          // 仅会员预取多清晰度，避免打开抽屉消耗免费用户每日单集体验次数。
-          if (!loadedCaps.is_vip || !episode) {
-            setQualities([]);
-            return;
-          }
-          return resolveMedia(work.platform, work.id, episode.id).then((plan) => {
-            if (!cancelled) rememberQualities(plan);
-          });
-        });
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setCaps(null);
-          setQualities([]);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, work, authTick]);
 
   const statusByFilename = useMemo(() => buildStatusByFilename(rows), [rows]);
   const workQueueCount = useMemo(() => {
@@ -249,89 +211,55 @@ export default function WorkDrawer({
     }
   }
 
-  async function runBatchDownload() {
-    if (!work || selectedIds.size === 0 || isQueueing || quickBusyId !== null) return;
-    const targets = episodes.filter((ep) => !ep.locked && selectedIds.has(ep.id)).sort((a, b) => a.index - b.index);
-    if (!targets.length) return;
-
-    if (targets.length === 1) {
-      await quickDownloadOne(targets[0]);
-      setSelectedIds(new Set());
-      return;
-    }
-
-    const settings = await getSettings().catch(() => null);
-    if (!settings?.accessToken) {
-      void getCapabilities().catch(() => undefined);
-      return;
-    }
-
-    if (!caps?.features.includes("batch.select")) {
-      const freeQuota = caps?.free_daily_resolves ?? 0;
-      setBatchError(
-        freeQuota > 0
-          ? `多集批量下载为会员专属权益，单集可点击分集按钮免费体验（每日 ${freeQuota} 集）。`
-          : "多集批量下载为会员专属权益，请先开通会员后使用。",
-      );
-      return;
-    }
-
+  async function executeBatchQueue(
+    targets: Episode[],
+    chosenQualityKey: string,
+    prefetchedFirstPlan?: MediaPlan,
+  ) {
+    if (!work || !targets.length) return;
     cancelBatchRef.current = false;
     setBatchError(null);
     setBatchProgress({ done: 0, total: targets.length });
 
-    const chunkSize = Math.max(1, Math.min(caps.max_batch_select || 20, 50));
     let succeeded = 0;
     let firstFailure: string | null = null;
     let failedCount = 0;
     let processed = 0;
 
-    for (let offset = 0; offset < targets.length; offset += chunkSize) {
+    for (let i = 0; i < targets.length; i += 1) {
       if (cancelBatchRef.current) break;
-      const slice = targets.slice(offset, offset + chunkSize);
-      const byId = new Map(slice.map((ep) => [ep.id, ep]));
+      const ep = targets[i];
       try {
-        const res = await resolveMediaBatch(
-          work.platform,
-          work.id,
-          slice.map((ep) => ep.id),
+        const plan =
+          i === 0 && prefetchedFirstPlan
+            ? prefetchedFirstPlan
+            : await resolveMedia(work.platform, work.id, ep.id);
+        rememberQualities(plan);
+        const chosen = pickVariant(plan, chosenQualityKey);
+        const target = resolvePlanDownloadSources(plan, chosen);
+        const row = await startDownload(
+          target.url,
+          episodeDownloadName(work.title, ep.index, chosen.definition),
+          target.headers,
+          chosen.contentKey,
+          target.fallbacks,
         );
-        for (const item of res.items) {
-          const ep = byId.get(item.episode_id);
-          if (!ep) continue;
-          if (!item.ok || !item.plan) {
-            failedCount += 1;
-            if (!firstFailure) firstFailure = `${ep.title}：${item.error || "解析失败"}`;
-            continue;
-          }
-          rememberQualities(item.plan);
-          const chosen = pickVariant(item.plan, qualityKey);
-          const target = resolvePlanDownloadSources(item.plan, chosen);
-          try {
-            const row = await startDownload(
-              target.url,
-              episodeDownloadName(work.title, ep.index, chosen.definition),
-              target.headers,
-              chosen.contentKey,
-              target.fallbacks,
-            );
-            onStarted(row);
-            succeeded += 1;
-            setSelectedIds((prev) => {
-              const next = new Set(prev);
-              next.delete(ep.id);
-              return next;
-            });
-          } catch (dlErr) {
-            failedCount += 1;
-            if (!firstFailure) firstFailure = `${ep.title}：${errorText(dlErr)}`;
-          }
-        }
+        onStarted(row);
+        succeeded += 1;
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(ep.id);
+          return next;
+        });
       } catch (reason) {
-        failedCount += slice.length;
-        if (!firstFailure) firstFailure = errorText(reason);
+        if (isAuthError(reason)) {
+          cancelBatchRef.current = true;
+          break;
+        }
+        failedCount += 1;
+        if (!firstFailure) firstFailure = `${ep.title}：${errorText(reason)}`;
       }
-      processed += slice.length;
+      processed += 1;
       setBatchProgress({ done: processed, total: targets.length });
     }
 
@@ -361,6 +289,49 @@ export default function WorkDrawer({
     } else {
       setBatchError(`已入队 ${succeeded} 集，${failedCount} 集失败${firstFailure ? `（${firstFailure}）` : ""}`);
     }
+  }
+
+  async function runBatchDownload() {
+    if (!work || selectedIds.size === 0 || isQueueing || quickBusyId !== null || resolvingQuality) return;
+    const targets = episodes.filter((ep) => !ep.locked && selectedIds.has(ep.id)).sort((a, b) => a.index - b.index);
+    if (!targets.length) return;
+
+    if (targets.length === 1) {
+      await quickDownloadOne(targets[0]);
+      setSelectedIds(new Set());
+      return;
+    }
+
+    const settings = await getSettings().catch(() => null);
+    if (!settings?.accessToken) {
+      void resolveMedia(work.platform, work.id, targets[0].id).catch(() => undefined);
+      return;
+    }
+
+    // Before queueing multiple episodes, probe the first episode once so the user
+    // can pick a resolution when multiple variants are available (reuses firstPlan).
+    if (!qualityKey) {
+      setBatchError(null);
+      setResolvingQuality(true);
+      try {
+        const firstPlan = await resolveMedia(work.platform, work.id, targets[0].id);
+        rememberQualities(firstPlan);
+        if ((firstPlan.variants ?? []).length > 1) {
+          setBatchPicker({ targets, firstPlan });
+          return;
+        }
+        await executeBatchQueue(targets, "", firstPlan);
+      } catch (reason) {
+        if (!isAuthError(reason)) {
+          setBatchError(errorText(reason));
+        }
+      } finally {
+        setResolvingQuality(false);
+      }
+      return;
+    }
+
+    await executeBatchQueue(targets, qualityKey);
   }
 
   function handleClose() {
@@ -415,7 +386,7 @@ export default function WorkDrawer({
               <Button
                 type="primary"
                 icon={<CloudDownloadOutlined />}
-                loading={isQueueing}
+                loading={isQueueing || resolvingQuality}
                 disabled={selectedIds.size === 0 || quickBusyId !== null}
                 onClick={() => void runBatchDownload()}
               >
@@ -530,6 +501,49 @@ export default function WorkDrawer({
           </>
         ) : null}
       </Flex>
+
+      <Modal
+        open={batchPicker !== null}
+        title="选择批量下载清晰度"
+        footer={null}
+        onCancel={() => setBatchPicker(null)}
+        destroyOnHidden
+        width={420}
+      >
+        <Flex vertical gap={10} style={{ marginTop: 12 }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+            即将按所选清晰度依次下载 {batchPicker?.targets.length ?? 0} 集：
+          </Typography.Text>
+          {(batchPicker?.firstPlan.variants ?? []).map((variant) => {
+            const key = variantKey(variant);
+            return (
+              <Button
+                key={key}
+                block
+                size="large"
+                style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+                onClick={() => {
+                  if (!batchPicker) return;
+                  const { targets, firstPlan } = batchPicker;
+                  setQualityKey(key);
+                  setBatchPicker(null);
+                  void executeBatchQueue(targets, key, firstPlan);
+                }}
+              >
+                <span style={{ fontWeight: 600 }}>{variant.definition || "默认"}</span>
+                <span style={{ fontSize: 12, color: "var(--dm-text-muted)" }}>
+                  {[
+                    variant.width > 0 && variant.height > 0 ? `${variant.width}×${variant.height}` : "",
+                    variant.codec,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </Button>
+            );
+          })}
+        </Flex>
+      </Modal>
     </Drawer>
   );
 }

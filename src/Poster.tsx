@@ -50,6 +50,7 @@ export default function Poster({
       src={src}
       alt={alt}
       loading="lazy"
+      referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       style={{
         ...frameStyle,

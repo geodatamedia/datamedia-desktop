@@ -59,9 +59,12 @@ export default function SearchDownload({
     setSourceError(null);
     void listPlatforms()
       .then((items) => {
-        setPlatforms(items);
-        if (items.length) {
-          setPlatform((prev) => (prev && items.some((i) => i.id === prev) ? prev : items[0].id));
+        const searchable = items.filter((item) => item.searchable !== false);
+        setPlatforms(searchable);
+        if (searchable.length) {
+          setPlatform((prev) =>
+            prev && searchable.some((i) => i.id === prev) ? prev : searchable[0].id,
+          );
         } else {
           setSourceError("暂无可用检索片源");
         }

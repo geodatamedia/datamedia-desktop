@@ -3,12 +3,10 @@ import { Alert, App, Button, Flex, Form, Input, Radio, Space, Spin, Tag } from "
 import { useEffect, useState } from "react";
 
 import {
-  getCapabilities,
   getSettings,
   logoutAccount,
   pickDirectory,
   saveSettings,
-  type Capabilities,
   type Settings as SettingsModel,
 } from "../api";
 import { errorText, versionLabel } from "../format";
@@ -42,18 +40,10 @@ export default function Settings({
   const [form, setForm] = useState<SettingsModel | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
 
   useEffect(() => {
     void getSettings()
-      .then((loaded) => {
-        setForm(loaded);
-        if (loaded.accessToken) {
-          void getCapabilities().then(setCapabilities).catch(() => undefined);
-        } else {
-          setCapabilities(null);
-        }
-      })
+      .then((loaded) => setForm(loaded))
       .catch((reason) => setError(errorText(reason)));
   }, [authRevision]);
 
@@ -326,16 +316,11 @@ export default function Settings({
           <section className="dm-card">
             <Flex align="center" justify="space-between" gap={8} wrap>
               <div>
-                <h2 className="dm-settings-card-title">账号与会员</h2>
+                <h2 className="dm-settings-card-title">账号登录</h2>
                 <p className="dm-settings-card-desc">
-                  登录官方账号即可解析短剧分集与解锁 Pro 会员权益。
+                  登录官方账号即可解析短剧分集与使用下载服务。
                 </p>
               </div>
-              {capabilities ? (
-                <Tag color={capabilities.is_vip ? "gold" : "default"} style={{ margin: 0 }}>
-                  {capabilities.is_vip ? "VIP 已解锁" : "免费版"} · 批量上限 {capabilities.max_batch_select}
-                </Tag>
-              ) : null}
             </Flex>
             <Flex justify="space-between" align="center" gap={12} wrap style={{ marginTop: 12 }}>
               <span style={{ fontSize: 13, color: "var(--dm-text-secondary)" }}>
@@ -360,7 +345,6 @@ export default function Settings({
                         void logoutAccount()
                           .then((next) => {
                             setForm(next);
-                            setCapabilities(null);
                             message.success("已退出登录");
                           })
                           .catch((reason) => setError(errorText(reason)))

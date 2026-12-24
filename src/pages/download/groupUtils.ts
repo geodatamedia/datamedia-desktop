@@ -19,7 +19,9 @@ export interface MergeTarget {
 }
 
 export function parseEpisodeFilename(filename: string): { drama: string; episode: number } | null {
-  const match = filename.trim().match(/^(.+?)-第(\d+)集(?:\s*\(\d+\))?(?:\.[^.]+)?$/);
+  const match = filename
+    .trim()
+    .match(/^(.+?)-第(\d+)集(?:-[^/\\]+?)?(?:\s*\(\d+\))?(?:\.[^.]+)?$/);
   if (!match) return null;
   const drama = match[1].trim();
   const episode = Number(match[2]);
