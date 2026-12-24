@@ -36,6 +36,40 @@ function findFileRecursive(dir, targetName) {
   return null;
 }
 
+async function resolveLinuxTarUrl(btbnArch) {
+  const apiHeaders = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "datamedia-desktop-setup",
+  };
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  if (token) {
+    apiHeaders.Authorization = `Bearer ${token}`;
+  }
+
+  try {
+    const res = await fetch(
+      "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/latest",
+      { headers: apiHeaders, redirect: "follow" },
+    );
+    if (res.ok) {
+      const release = await res.json();
+      const assets = Array.isArray(release?.assets) ? release.assets : [];
+      const nightlyRe = new RegExp(`^ffmpeg-N-.*-${btbnArch}-lgpl\\.tar\\.xz$`);
+      const anyLgplRe = new RegExp(`^ffmpeg-.*-${btbnArch}-lgpl(?:-\\d+\\.\\d+)?\\.tar\\.xz$`);
+      const match =
+        assets.find((a) => nightlyRe.test(a?.name || "")) ||
+        assets.find((a) => anyLgplRe.test(a?.name || ""));
+      if (match?.browser_download_url) {
+        return match.browser_download_url;
+      }
+    }
+  } catch (err) {
+    console.warn(`[setup-linux-sidecars] 查询 latest release 失败，将使用固定回退版本: ${err?.message || err}`);
+  }
+
+  return `https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-24-14-01/ffmpeg-N-130659-g2e805fa820-${btbnArch}-lgpl.tar.xz`;
+}
+
 async function setupArch(arch) {
   const destDir = path.join(root, "extraResources", "linux", arch);
   const ffmpegDest = path.join(destDir, "ffmpeg");
@@ -49,7 +83,7 @@ async function setupArch(arch) {
   const btbnArch = arch === "arm64" ? "linuxarm64" : "linux64";
   const tarUrl =
     (arches.length === 1 && process.env.FFMPEG_LINUX_TAR_URL) ||
-    `https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-${btbnArch}-lgpl.tar.xz`;
+    (await resolveLinuxTarUrl(btbnArch));
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `dm-linux-ffmpeg-${arch}-`));
   const tarPath = path.join(tempDir, `ffmpeg-${btbnArch}-lgpl.tar.xz`);

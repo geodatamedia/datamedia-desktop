@@ -14,9 +14,39 @@ if (fs.existsSync(ffmpegDest) && fs.existsSync(ffprobeDest)) {
   process.exit(0);
 }
 
-const zipUrl =
-  process.env.FFMPEG_WIN_ZIP_URL ||
-  "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip";
+async function resolveWinZipUrl() {
+  const apiHeaders = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "datamedia-desktop-setup",
+  };
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  if (token) {
+    apiHeaders.Authorization = `Bearer ${token}`;
+  }
+
+  try {
+    const res = await fetch(
+      "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/latest",
+      { headers: apiHeaders, redirect: "follow" },
+    );
+    if (res.ok) {
+      const release = await res.json();
+      const assets = Array.isArray(release?.assets) ? release.assets : [];
+      const match =
+        assets.find((a) => /^ffmpeg-N-.*-win64-lgpl\.zip$/.test(a?.name || "")) ||
+        assets.find((a) => /^ffmpeg-.*-win64-lgpl(?:-\d+\.\d+)?\.zip$/.test(a?.name || ""));
+      if (match?.browser_download_url) {
+        return match.browser_download_url;
+      }
+    }
+  } catch (err) {
+    console.warn(`[setup-win-sidecars] 查询 latest release 失败，将使用固定回退版本: ${err?.message || err}`);
+  }
+
+  return "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-24-14-01/ffmpeg-N-130659-g2e805fa820-win64-lgpl.zip";
+}
+
+const zipUrl = process.env.FFMPEG_WIN_ZIP_URL || (await resolveWinZipUrl());
 
 function findFileRecursive(dir, targetName) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

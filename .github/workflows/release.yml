@@ -108,10 +108,14 @@ jobs:
 
       - name: Prepare Linux FFmpeg sidecar
         if: runner.os == 'Linux'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/setup-linux-sidecars.js ${{ matrix.arch }}
 
       - name: Prepare Windows FFmpeg sidecar
         if: runner.os == 'Windows'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/setup-win-sidecars.js
 
       # VITE_API_BASE is inlined by Vite. DATAMEDIA_DEFAULT_API_BASE is
