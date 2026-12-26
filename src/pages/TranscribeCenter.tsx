@@ -67,7 +67,7 @@ function formatDateTime(ms: number): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** 秒 → MM:SS；≥1 小时用 H:MM:SS（对齐 dataclaw） */
+/** 秒 → MM:SS；≥1 小时用 H:MM:SS */
 function formatAxisTime(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds + 1e-6));
   const hrs = Math.floor(total / 3600);
@@ -171,7 +171,7 @@ function highlightMatch(text: string, query: string): ReactNode {
   );
 }
 
-/** 表格内联文稿预览单元格：参考 dataclaw LongTextCell（2 行省略 + 悬浮/点击快捷预览 + 时间轴切换 + 全屏详情） */
+/** 表格内联文稿预览单元格：2 行省略 + 悬浮/点击快捷预览 + 时间轴切换 + 全屏详情 */
 function TranscriptPreviewCell({
   task,
   onOpenFull,
@@ -302,7 +302,7 @@ export default function TranscribeCenter({ active }: { active: boolean }) {
   const [keyword, setKeyword] = useState("");
   const [selectedIds, setSelectedIds] = useState<React.Key[]>([]);
 
-  // 全屏详情弹窗状态（参考 dataclaw）
+  // 全屏详情弹窗状态
   const [previewTask, setPreviewTask] = useState<TranscribeTaskRow | null>(null);
   const [modalShowTimestamps, setModalShowTimestamps] = useState(true);
   const [modalSearch, setModalSearch] = useState("");
@@ -595,7 +595,7 @@ export default function TranscribeCenter({ active }: { active: boolean }) {
         ]}
       />
 
-      {/* 全屏内容详情弹窗（参考 dataclaw Modal 样式：时间轴开关 + 文内搜索高亮 + 跟随时间轴复制/导出） */}
+      {/* 全屏内容详情弹窗：时间轴开关 + 文内搜索高亮 + 跟随时间轴复制/导出 */}
       <Modal
         open={Boolean(previewTask)}
         onCancel={() => setPreviewTask(null)}
