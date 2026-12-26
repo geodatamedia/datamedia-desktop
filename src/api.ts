@@ -5,6 +5,9 @@ export type Page =
   | "link"
   | "feed"
   | "search"
+  | "live"
+  | "douyin-accounts"
+  | "transcribe"
   | "media-parse"
   | "media-transcribe"
   | "media-local"
@@ -1170,4 +1173,309 @@ export async function pollGatewayTask(
     });
   }
   throw new Error("任务处理超时，请稍后重试");
+}
+
+// ─── 抖音直播间多房间监控 ──────────────────────────────────────────────
+
+export interface LiveRoomSnapshot {
+  id: string;
+  webRid: string;
+  sourceUrl: string;
+  roomId: string;
+  anchorName: string;
+  title: string;
+  tag: string;
+  keywords: string;
+  minGiftDiamond: number;
+  accountId: string;
+  accountName: string;
+  recordMode: "none" | "video" | "audio" | string;
+  transcribeMode: "none" | "after_live" | "realtime" | string;
+  recording: boolean;
+  recordPath?: string | null;
+  status: "idle" | "polling" | "connecting" | "live" | "offline" | "error" | string;
+  error?: string | null;
+  viewerCount: number;
+  chatCount: number;
+  giftCount: number;
+  diamondTotal: number;
+  likeTotal: number;
+  alertCount: number;
+  lastEventAt: number;
+  createdAt: number;
+}
+
+export interface LiveDashboardSnapshot {
+  rooms: LiveRoomSnapshot[];
+  totalRooms: number;
+  liveRooms: number;
+  pollingRooms: number;
+  totalChats: number;
+  totalDiamonds: number;
+  totalAlerts: number;
+}
+
+export interface LiveEventRow {
+  id: number;
+  roomKey: string;
+  eventType: "chat" | "gift" | "social" | "member" | "like" | string;
+  userId: string;
+  userName: string;
+  content: string;
+  giftId: string;
+  giftName: string;
+  giftCount: number;
+  diamondCount: number;
+  isAlert: boolean;
+  createdAt: number;
+}
+
+export interface LiveEventPush {
+  roomKey: string;
+  anchorName: string;
+  eventType: string;
+  userId: string;
+  userName: string;
+  content: string;
+  giftId: string;
+  giftName: string;
+  giftCount: number;
+  diamondCount: number;
+  isAlert: boolean;
+  createdAt: number;
+}
+
+export function liveGetDashboard(): Promise<LiveDashboardSnapshot> {
+  return invoke("live_get_dashboard");
+}
+
+export function liveAddRooms(params: {
+  inputs: string[];
+  tag?: string;
+  keywords?: string;
+  minGiftDiamond?: number;
+  accountId?: string;
+  recordMode?: "none" | "video" | "audio";
+  transcribeMode?: "none" | "after_live" | "realtime";
+  autoStart?: boolean;
+}): Promise<LiveRoomSnapshot[]> {
+  return invoke("live_add_rooms", {
+    inputs: params.inputs,
+    tag: params.tag ?? "",
+    keywords: params.keywords ?? "",
+    minGiftDiamond: params.minGiftDiamond ?? 0,
+    accountId: params.accountId ?? "",
+    recordMode: params.recordMode ?? "none",
+    transcribeMode: params.transcribeMode ?? "none",
+    autoStart: params.autoStart ?? true,
+  });
+}
+
+export function liveRemoveRoom(id: string): Promise<void> {
+  return invoke("live_remove_room", { id });
+}
+
+export function liveUpdateRoomRules(params: {
+  id: string;
+  tag: string;
+  keywords: string;
+  minGiftDiamond: number;
+  accountId: string;
+  recordMode: "none" | "video" | "audio";
+  transcribeMode: "none" | "after_live" | "realtime";
+}): Promise<LiveRoomSnapshot | null> {
+  return invoke("live_update_room_rules", params);
+}
+
+export function liveStartRoom(id: string): Promise<void> {
+  return invoke("live_start_room", { id });
+}
+
+export function liveStopRoom(id: string): Promise<void> {
+  return invoke("live_stop_room", { id });
+}
+
+export function liveStartAll(): Promise<void> {
+  return invoke("live_start_all");
+}
+
+export function liveStopAll(): Promise<void> {
+  return invoke("live_stop_all");
+}
+
+export function liveFocusRoom(id: string | null): Promise<void> {
+  return invoke("live_focus_room", { id });
+}
+
+export function liveListEvents(params?: {
+  roomKey?: string;
+  eventType?: string;
+  alertsOnly?: boolean;
+  limit?: number;
+}): Promise<LiveEventRow[]> {
+  return invoke("live_list_events", {
+    roomKey: params?.roomKey ?? null,
+    eventType: params?.eventType ?? null,
+    alertsOnly: params?.alertsOnly ?? false,
+    limit: params?.limit ?? 200,
+  });
+}
+
+export function liveClearEvents(roomKey?: string): Promise<number> {
+  return invoke("live_clear_events", { roomKey: roomKey ?? null });
+}
+
+export function liveExportEventsCsv(params?: {
+  roomKey?: string;
+  eventType?: string;
+  alertsOnly?: boolean;
+}): Promise<string | null> {
+  return invoke("live_export_events_csv", {
+    roomKey: params?.roomKey ?? null,
+    eventType: params?.eventType ?? null,
+    alertsOnly: params?.alertsOnly ?? false,
+  });
+}
+
+export function onLiveSnapshot(
+  handler: (snapshot: LiveDashboardSnapshot) => void,
+): Promise<UnlistenFn> {
+  return listen<LiveDashboardSnapshot>("live://snapshot", (event) => handler(event.payload));
+}
+
+export function onLiveEvent(
+  handler: (event: LiveEventPush) => void,
+): Promise<UnlistenFn> {
+  return listen<LiveEventPush>("live://event", (event) => handler(event.payload));
+}
+
+export interface DouyinLoginStatus {
+  loggedIn: boolean;
+  hasTtwid: boolean;
+  cookieCount: number;
+}
+
+export function liveOpenDouyinLogin(): Promise<void> {
+  return invoke("live_open_douyin_login");
+}
+
+export function liveSyncDouyinLogin(hideWindow = true): Promise<DouyinLoginStatus> {
+  return invoke("live_sync_douyin_login", { hideWindow });
+}
+
+export function liveGetDouyinLoginStatus(): Promise<DouyinLoginStatus> {
+  return invoke("live_get_douyin_login_status");
+}
+
+export interface DouyinAccount {
+  id: string;
+  nickname: string;
+  status: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export function douyinListAccounts(): Promise<DouyinAccount[]> {
+  return invoke("douyin_list_accounts");
+}
+
+export function douyinSaveAccount(params?: {
+  accountId?: string;
+  nickname?: string;
+}): Promise<DouyinAccount> {
+  return invoke("douyin_save_account", {
+    accountId: params?.accountId ?? null,
+    nickname: params?.nickname ?? "",
+  });
+}
+
+export function douyinRenameAccount(id: string, nickname: string): Promise<DouyinAccount | null> {
+  return invoke("douyin_rename_account", { id, nickname });
+}
+
+export function douyinDeleteAccount(id: string): Promise<void> {
+  return invoke("douyin_delete_account", { id });
+}
+
+// ─── 本地转文本队列（短剧 / 直播 / 本地文件） ────────────────────────────
+
+export interface LiveRecordReady {
+  roomKey: string;
+  anchorName: string;
+  title: string;
+  filePath: string;
+  mode: "after_live" | "realtime" | string;
+}
+
+export function onLiveRecordReady(
+  handler: (payload: LiveRecordReady) => void,
+): Promise<UnlistenFn> {
+  return listen<LiveRecordReady>("live://record-ready", (event) => handler(event.payload));
+}
+
+export interface TranscribeTaskRow {
+  id: string;
+  sourceType: "drama" | "live" | "local" | string;
+  sourceRef: string;
+  title: string;
+  filePath: string;
+  durationSec: number;
+  status: "queued" | "preparing" | "uploading" | "transcribing" | "completed" | "failed" | string;
+  percent: number;
+  transcript: string;
+  segmentsJson: string;
+  error?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EnqueueTranscribeItem {
+  sourceType: "drama" | "live" | "local";
+  sourceRef?: string;
+  title: string;
+  filePath: string;
+}
+
+export function transcribeListTasks(): Promise<TranscribeTaskRow[]> {
+  return invoke("transcribe_list_tasks");
+}
+
+export function transcribeEnqueueTasks(items: EnqueueTranscribeItem[]): Promise<TranscribeTaskRow[]> {
+  return invoke("transcribe_enqueue_tasks", { items });
+}
+
+export function transcribeUpdateTask(params: {
+  id: string;
+  status: string;
+  percent: number;
+  durationSec?: number | null;
+  transcript?: string | null;
+  segmentsJson?: string | null;
+  error?: string | null;
+}): Promise<TranscribeTaskRow | null> {
+  return invoke("transcribe_update_task", {
+    id: params.id,
+    status: params.status,
+    percent: params.percent,
+    durationSec: params.durationSec ?? null,
+    transcript: params.transcript ?? null,
+    segmentsJson: params.segmentsJson ?? null,
+    error: params.error ?? null,
+  });
+}
+
+export function transcribeRemoveTask(id: string): Promise<void> {
+  return invoke("transcribe_remove_task", { id });
+}
+
+export function transcribeClearCompleted(): Promise<number> {
+  return invoke("transcribe_clear_completed");
+}
+
+export function transcribeExportText(
+  defaultName: string,
+  content: string,
+  ext: "txt" | "srt" = "txt",
+): Promise<string | null> {
+  return invoke("transcribe_export_text", { defaultName, content, ext });
 }

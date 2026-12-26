@@ -1,5 +1,6 @@
 mod commands;
 mod google_auth;
+mod live_signer;
 mod media;
 mod merge;
 
@@ -7,6 +8,7 @@ use std::sync::Arc;
 
 use dm_db::Database;
 use dm_download::DownloadHub;
+use dm_live::{LiveHubEvent, LiveMonitorHub};
 use tauri::{Emitter, Manager};
 
 /**
@@ -21,11 +23,26 @@ pub fn run() {
         dm_download::decrypt_file(path, key).map_err(|error| error.to_string())
     }));
     let google_auth_state = Arc::new(google_auth::GoogleAuthState::default());
+    let (live_hub, mut live_events) =
+        tauri::async_runtime::block_on(async { LiveMonitorHub::new(db.clone()) });
+    let live_hub_setup = live_hub.clone();
     tauri::Builder::default()
         .manage(db)
         .manage(hub)
+        .manage(live_hub)
         .manage(google_auth_state)
         .setup(move |app| {
+            let signer = Arc::new(live_signer::TauriLiveSigner::new(
+                app.handle().clone(),
+                live_hub_setup.clone(),
+            ));
+            app.manage(Arc::clone(&signer));
+            let hub_for_signer = live_hub_setup.clone();
+            let ffmpeg_bin = merge::resolve_ffmpeg();
+            tauri::async_runtime::spawn(async move {
+                hub_for_signer.set_signer(signer).await;
+                hub_for_signer.set_ffmpeg_path(ffmpeg_bin).await;
+            });
             let has_updater_pubkey = app
                 .config()
                 .plugins
@@ -56,11 +73,37 @@ pub fn run() {
                     let _ = window.center();
                 }
                 let _ = window.show();
+                let app_close = app.handle().clone();
+                window.on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                        if let Some(signer_win) =
+                            app_close.get_webview_window(live_signer::SIGNER_WINDOW_LABEL)
+                        {
+                            let _ = signer_win.destroy();
+                        }
+                    }
+                });
             }
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = events.recv().await {
                     let _ = handle.emit("download://event", &event);
+                }
+            });
+            let live_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                while let Some(event) = live_events.recv().await {
+                    match event {
+                        LiveHubEvent::Snapshot(snap) => {
+                            let _ = live_handle.emit("live://snapshot", &snap);
+                        }
+                        LiveHubEvent::Event(ev) => {
+                            let _ = live_handle.emit("live://event", &ev);
+                        }
+                        LiveHubEvent::RecordReady(rec) => {
+                            let _ = live_handle.emit("live://record-ready", &rec);
+                        }
+                    }
                 }
             });
             Ok(())
@@ -84,6 +127,31 @@ pub fn run() {
             commands::upload_file_to_presigned_url,
             commands::google_oauth_login,
             commands::cancel_google_oauth_login,
+            commands::live_get_dashboard,
+            commands::live_add_rooms,
+            commands::live_remove_room,
+            commands::live_update_room_rules,
+            commands::live_start_room,
+            commands::live_stop_room,
+            commands::live_start_all,
+            commands::live_stop_all,
+            commands::live_focus_room,
+            commands::live_list_events,
+            commands::live_clear_events,
+            commands::live_export_events_csv,
+            commands::live_open_douyin_login,
+            commands::live_sync_douyin_login,
+            commands::live_get_douyin_login_status,
+            commands::douyin_list_accounts,
+            commands::douyin_save_account,
+            commands::douyin_rename_account,
+            commands::douyin_delete_account,
+            commands::transcribe_list_tasks,
+            commands::transcribe_enqueue_tasks,
+            commands::transcribe_update_task,
+            commands::transcribe_remove_task,
+            commands::transcribe_clear_completed,
+            commands::transcribe_export_text,
         ])
         .run(tauri::generate_context!())
         .expect("启动 DataMedia 失败");

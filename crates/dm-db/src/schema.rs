@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::DbError;
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 11;
 
 const CREATE_SQL: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS settings (
@@ -34,6 +34,63 @@ const CREATE_SQL: &[&str] = &[
         headers_json TEXT NOT NULL,
         fallbacks_json TEXT NOT NULL DEFAULT '[]',
         content_key TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS live_rooms (
+        id TEXT PRIMARY KEY,
+        web_rid TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        room_id TEXT NOT NULL DEFAULT '',
+        anchor_name TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        tag TEXT NOT NULL DEFAULT '',
+        keywords TEXT NOT NULL DEFAULT '',
+        min_gift_diamond INTEGER NOT NULL DEFAULT 0,
+        cookie TEXT NOT NULL DEFAULT '',
+        account_id TEXT NOT NULL DEFAULT '',
+        record_mode TEXT NOT NULL DEFAULT 'none',
+        transcribe_mode TEXT NOT NULL DEFAULT 'none',
+        auto_start INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS douyin_accounts (
+        id TEXT PRIMARY KEY,
+        nickname TEXT NOT NULL,
+        cookie TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS live_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        room_key TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        user_id TEXT NOT NULL DEFAULT '',
+        user_name TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL DEFAULT '',
+        gift_id TEXT NOT NULL DEFAULT '',
+        gift_name TEXT NOT NULL DEFAULT '',
+        gift_count INTEGER NOT NULL DEFAULT 0,
+        diamond_count INTEGER NOT NULL DEFAULT 0,
+        is_alert INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_live_events_room_id ON live_events (room_key, id DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_live_events_room_type_id ON live_events (room_key, event_type, id DESC)",
+    "CREATE TABLE IF NOT EXISTS transcribe_tasks (
+        id TEXT PRIMARY KEY,
+        source_type TEXT NOT NULL DEFAULT 'local',
+        source_ref TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        duration_sec INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'queued',
+        percent INTEGER NOT NULL DEFAULT 0,
+        transcript TEXT NOT NULL DEFAULT '',
+        segments_json TEXT NOT NULL DEFAULT '[]',
+        error TEXT,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
     )",
@@ -73,6 +130,21 @@ pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     }
     if version < 6 {
         run_step(conn, 6, ensure_fallbacks_column)?;
+    }
+    if version < 7 {
+        run_step(conn, 7, ensure_live_tables)?;
+    }
+    if version < 8 {
+        run_step(conn, 8, ensure_live_event_indexes)?;
+    }
+    if version < 9 {
+        run_step(conn, 9, ensure_douyin_accounts)?;
+    }
+    if version < 10 {
+        run_step(conn, 10, ensure_live_record_mode)?;
+    }
+    if version < 11 {
+        run_step(conn, 11, ensure_transcribe_schema)?;
     }
     Ok(())
 }
@@ -150,5 +222,106 @@ fn ensure_fallbacks_column(conn: &Connection) -> Result<(), DbError> {
             [],
         )?;
     }
+    Ok(())
+}
+
+fn ensure_live_tables(conn: &Connection) -> Result<(), DbError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS live_rooms (
+            id TEXT PRIMARY KEY,
+            web_rid TEXT NOT NULL,
+            source_url TEXT NOT NULL,
+            room_id TEXT NOT NULL DEFAULT '',
+            anchor_name TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            tag TEXT NOT NULL DEFAULT '',
+            keywords TEXT NOT NULL DEFAULT '',
+            min_gift_diamond INTEGER NOT NULL DEFAULT 0,
+            cookie TEXT NOT NULL DEFAULT '',
+            auto_start INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS live_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            room_key TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            user_id TEXT NOT NULL DEFAULT '',
+            user_name TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            gift_id TEXT NOT NULL DEFAULT '',
+            gift_name TEXT NOT NULL DEFAULT '',
+            gift_count INTEGER NOT NULL DEFAULT 0,
+            diamond_count INTEGER NOT NULL DEFAULT 0,
+            is_alert INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_live_events_room_id ON live_events (room_key, id DESC);",
+    )?;
+    Ok(())
+}
+
+fn ensure_live_event_indexes(conn: &Connection) -> Result<(), DbError> {
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_live_events_room_type_id ON live_events (room_key, event_type, id DESC)",
+        [],
+    )?;
+    Ok(())
+}
+
+fn ensure_douyin_accounts(conn: &Connection) -> Result<(), DbError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS douyin_accounts (
+            id TEXT PRIMARY KEY,
+            nickname TEXT NOT NULL,
+            cookie TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );",
+    )?;
+    if !column_exists(conn, "live_rooms", "account_id")? {
+        conn.execute(
+            "ALTER TABLE live_rooms ADD COLUMN account_id TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn ensure_live_record_mode(conn: &Connection) -> Result<(), DbError> {
+    if !column_exists(conn, "live_rooms", "record_mode")? {
+        conn.execute(
+            "ALTER TABLE live_rooms ADD COLUMN record_mode TEXT NOT NULL DEFAULT 'none'",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn ensure_transcribe_schema(conn: &Connection) -> Result<(), DbError> {
+    if !column_exists(conn, "live_rooms", "transcribe_mode")? {
+        conn.execute(
+            "ALTER TABLE live_rooms ADD COLUMN transcribe_mode TEXT NOT NULL DEFAULT 'none'",
+            [],
+        )?;
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS transcribe_tasks (
+            id TEXT PRIMARY KEY,
+            source_type TEXT NOT NULL DEFAULT 'local',
+            source_ref TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            duration_sec INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'queued',
+            percent INTEGER NOT NULL DEFAULT 0,
+            transcript TEXT NOT NULL DEFAULT '',
+            segments_json TEXT NOT NULL DEFAULT '[]',
+            error TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );",
+    )?;
     Ok(())
 }

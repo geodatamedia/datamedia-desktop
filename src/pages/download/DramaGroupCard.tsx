@@ -1,4 +1,4 @@
-import { DownOutlined, MergeCellsOutlined, RightOutlined } from "@ant-design/icons";
+import { DownOutlined, FileTextOutlined, MergeCellsOutlined, RightOutlined } from "@ant-design/icons";
 import { Button, Checkbox, Flex } from "antd";
 
 import type { DownloadRow } from "../../api";
@@ -16,6 +16,8 @@ export default function DramaGroupCard({
   onToggleSelectRow,
   onToggleSelectAll,
   onOpenMerge,
+  onTranscribeGroup,
+  onTranscribeRow,
   onPause,
   onResume,
   onReveal,
@@ -30,6 +32,8 @@ export default function DramaGroupCard({
   onToggleSelectRow: (rowId: string, shiftKey: boolean) => void;
   onToggleSelectAll: () => void;
   onOpenMerge: () => void;
+  onTranscribeGroup: () => void;
+  onTranscribeRow: (row: DownloadRow) => void;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
   onReveal: (dest: string) => void;
@@ -60,24 +64,35 @@ export default function DramaGroupCard({
           {activeSpeed > 0 ? <span className="dm-chip is-accent tabular-nums">{formatSpeed(activeSpeed)}</span> : null}
         </button>
 
-        {canMerge ? (
+        {completedCount >= 1 ? (
           <Flex align="center" gap={8} wrap>
-            <Button size="small" onClick={onToggleSelectAll}>
-              {allCompletedSelected ? "取消全选" : `全选已下 (${completedCount})`}
+            {canMerge ? (
+              <Button size="small" onClick={onToggleSelectAll}>
+                {allCompletedSelected ? "取消全选" : `全选已下 (${completedCount})`}
+              </Button>
+            ) : null}
+            <Button size="small" icon={<FileTextOutlined />} onClick={onTranscribeGroup}>
+              {selectedCount >= 1
+                ? `转文本 (已选${selectedCount}集)`
+                : group.isDrama
+                  ? `整剧转文本 (${completedCount}集)`
+                  : `批量转文本 (${completedCount}个)`}
             </Button>
-            <Button
-              type="primary"
-              size="small"
-              icon={<MergeCellsOutlined />}
-              disabled={selectedCount === 1}
-              onClick={onOpenMerge}
-            >
-              {selectedCount >= 2
-                ? `合并已选 (${selectedCount}集)`
-                : selectedCount === 1
-                  ? "请至少选 2 集"
-                  : `一键合并全部 (${completedCount}集)`}
-            </Button>
+            {canMerge ? (
+              <Button
+                type="primary"
+                size="small"
+                icon={<MergeCellsOutlined />}
+                disabled={selectedCount === 1}
+                onClick={onOpenMerge}
+              >
+                {selectedCount >= 2
+                  ? `合并已选 (${selectedCount}集)`
+                  : selectedCount === 1
+                    ? "请至少选 2 集"
+                    : `一键合并全部 (${completedCount}集)`}
+              </Button>
+            ) : null}
           </Flex>
         ) : null}
       </div>
@@ -109,6 +124,7 @@ export default function DramaGroupCard({
                   onResume={onResume}
                   onReveal={onReveal}
                   onRemove={onRemove}
+                  onTranscribe={onTranscribeRow}
                 />
               </div>
             );

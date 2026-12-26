@@ -5,11 +5,13 @@ import {
   LinkOutlined,
   LogoutOutlined,
   MoonOutlined,
+  RadarChartOutlined,
   ScissorOutlined,
   SearchOutlined,
   SettingOutlined,
   SunOutlined,
   SwapOutlined,
+  TeamOutlined,
   UserOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
@@ -33,12 +35,21 @@ const DISCOVER_ITEMS: NavItem[] = [
   { key: "search", label: "片源搜索", icon: <SearchOutlined /> },
 ];
 
+const DOUYIN_ITEMS: NavItem[] = [
+  { key: "live", label: "直播监控", icon: <RadarChartOutlined /> },
+  { key: "douyin-accounts", label: "账号管理", icon: <TeamOutlined /> },
+];
+
 const SHOW_MEDIA_TOOL_MENUS: boolean = false;
 
 const MEDIA_TOOL_ITEMS: NavItem[] = [
   { key: "media-parse", label: "视频解析下载", icon: <VideoCameraOutlined /> },
   { key: "media-transcribe", label: "音视频转文本", icon: <FileTextOutlined /> },
   { key: "media-local", label: "本地转音频 / GIF", icon: <ScissorOutlined /> },
+];
+
+const CONTENT_TOOL_ITEMS: NavItem[] = [
+  { key: "transcribe", label: "转文本", icon: <FileTextOutlined /> },
 ];
 
 const MANAGE_ITEMS: NavItem[] = [
@@ -141,6 +152,8 @@ export default function Sidebar({
 
       <nav className="dm-sidebar-nav" aria-label="主导航">
         {renderNavGroup("短剧助手", DISCOVER_ITEMS)}
+        {renderNavGroup("抖音助手", DOUYIN_ITEMS)}
+        {renderNavGroup("内容工具", CONTENT_TOOL_ITEMS)}
         {SHOW_MEDIA_TOOL_MENUS ? renderNavGroup("音视频工具", MEDIA_TOOL_ITEMS) : null}
         {renderNavGroup("传输与系统", MANAGE_ITEMS)}
       </nav>

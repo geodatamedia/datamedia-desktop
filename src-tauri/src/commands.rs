@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use dm_db::{Database, DownloadRow, Settings};
+use dm_db::{Database, DouyinAccountRow, DownloadRow, LiveEventRow, Settings, TranscribeTaskRow};
 use dm_download::DownloadHub;
+use dm_live::{LiveDashboardSnapshot, LiveMonitorHub, LiveRoomSnapshot};
 use dm_net::ProbeInfo;
 use serde::Serialize;
 use tauri::State;
@@ -329,4 +330,342 @@ pub fn cancel_google_oauth_login(
 ) -> Result<(), String> {
     google_auth.cancel_active();
     Ok(())
+}
+
+#[tauri::command]
+pub async fn live_get_dashboard(
+    live: State<'_, LiveMonitorHub>,
+) -> Result<LiveDashboardSnapshot, String> {
+    Ok(live.dashboard_snapshot().await)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn live_add_rooms(
+    live: State<'_, LiveMonitorHub>,
+    inputs: Vec<String>,
+    tag: Option<String>,
+    keywords: Option<String>,
+    min_gift_diamond: Option<i64>,
+    account_id: Option<String>,
+    record_mode: Option<String>,
+    transcribe_mode: Option<String>,
+    auto_start: Option<bool>,
+) -> Result<Vec<LiveRoomSnapshot>, String> {
+    live.add_rooms(
+        inputs,
+        tag.unwrap_or_default(),
+        keywords.unwrap_or_default(),
+        min_gift_diamond.unwrap_or(0),
+        account_id.unwrap_or_default(),
+        record_mode.unwrap_or_else(|| "none".into()),
+        transcribe_mode.unwrap_or_else(|| "none".into()),
+        auto_start.unwrap_or(true),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn live_remove_room(live: State<'_, LiveMonitorHub>, id: String) -> Result<(), String> {
+    live.remove_room(&id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn live_update_room_rules(
+    live: State<'_, LiveMonitorHub>,
+    id: String,
+    tag: String,
+    keywords: String,
+    min_gift_diamond: i64,
+    account_id: String,
+    record_mode: Option<String>,
+    transcribe_mode: Option<String>,
+) -> Result<Option<LiveRoomSnapshot>, String> {
+    live.update_room_rules(
+        &id,
+        &tag,
+        &keywords,
+        min_gift_diamond,
+        &account_id,
+        record_mode.as_deref().unwrap_or("none"),
+        transcribe_mode.as_deref().unwrap_or("none"),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn live_start_room(live: State<'_, LiveMonitorHub>, id: String) -> Result<(), String> {
+    live.start_room(&id).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn live_stop_room(live: State<'_, LiveMonitorHub>, id: String) -> Result<(), String> {
+    live.stop_room(&id).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn live_start_all(live: State<'_, LiveMonitorHub>) -> Result<(), String> {
+    live.start_all().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn live_stop_all(live: State<'_, LiveMonitorHub>) -> Result<(), String> {
+    live.stop_all().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn live_focus_room(
+    live: State<'_, LiveMonitorHub>,
+    id: Option<String>,
+) -> Result<(), String> {
+    live.set_focused_room(id).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn live_list_events(
+    db: State<'_, Arc<Database>>,
+    room_key: Option<String>,
+    event_type: Option<String>,
+    alerts_only: Option<bool>,
+    limit: Option<usize>,
+) -> Result<Vec<LiveEventRow>, String> {
+    db.list_live_events(
+        room_key.as_deref(),
+        event_type.as_deref(),
+        alerts_only.unwrap_or(false),
+        limit.unwrap_or(200),
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn live_clear_events(
+    db: State<'_, Arc<Database>>,
+    room_key: Option<String>,
+) -> Result<usize, String> {
+    db.clear_live_events(room_key.as_deref())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn live_export_events_csv(
+    db: State<'_, Arc<Database>>,
+    room_key: Option<String>,
+    event_type: Option<String>,
+    alerts_only: Option<bool>,
+) -> Result<Option<String>, String> {
+    let default_name = match room_key.as_deref().filter(|s| !s.is_empty()) {
+        Some(rk) => format!("douyin_live_{rk}.csv"),
+        None => "douyin_live_events.csv".to_string(),
+    };
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .add_filter("CSV", &["csv"])
+            .save_file()
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+
+    let db_clone = Arc::clone(db.inner());
+    let out_path = path.clone();
+    let count = tauri::async_runtime::spawn_blocking(move || {
+        let file = std::fs::File::create(&out_path).map_err(|e| e.to_string())?;
+        let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
+        db_clone
+            .export_live_events_csv(
+                room_key.as_deref(),
+                event_type.as_deref(),
+                alerts_only.unwrap_or(false),
+                &mut writer,
+            )
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+
+    Ok(Some(format!("{}（共 {} 条）", path.display(), count)))
+}
+
+#[tauri::command]
+pub fn live_open_douyin_login(
+    signer: State<'_, Arc<crate::live_signer::TauriLiveSigner>>,
+) -> Result<(), String> {
+    signer.open_login_window()
+}
+
+#[tauri::command]
+pub async fn live_sync_douyin_login(
+    signer: State<'_, Arc<crate::live_signer::TauriLiveSigner>>,
+    hide_window: Option<bool>,
+) -> Result<crate::live_signer::DouyinLoginStatus, String> {
+    signer.sync_login_cookies(hide_window.unwrap_or(true)).await
+}
+
+#[tauri::command]
+pub async fn live_get_douyin_login_status(
+    signer: State<'_, Arc<crate::live_signer::TauriLiveSigner>>,
+) -> Result<crate::live_signer::DouyinLoginStatus, String> {
+    Ok(signer.login_status().await)
+}
+
+#[tauri::command]
+pub fn douyin_list_accounts(db: State<'_, Arc<Database>>) -> Result<Vec<DouyinAccountRow>, String> {
+    db.list_douyin_accounts().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn douyin_save_account(
+    db: State<'_, Arc<Database>>,
+    signer: State<'_, Arc<crate::live_signer::TauriLiveSigner>>,
+    account_id: Option<String>,
+    nickname: Option<String>,
+) -> Result<DouyinAccountRow, String> {
+    signer
+        .save_logged_in_account(db.inner(), account_id, nickname.unwrap_or_default())
+        .await
+}
+
+#[tauri::command]
+pub fn douyin_rename_account(
+    db: State<'_, Arc<Database>>,
+    id: String,
+    nickname: String,
+) -> Result<Option<DouyinAccountRow>, String> {
+    db.rename_douyin_account(&id, nickname.trim())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn douyin_delete_account(
+    db: State<'_, Arc<Database>>,
+    live: State<'_, LiveMonitorHub>,
+    id: String,
+) -> Result<(), String> {
+    db.delete_douyin_account(&id).map_err(|e| e.to_string())?;
+    live.clear_account_binding(&id).await;
+    Ok(())
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnqueueTranscribeItem {
+    pub source_type: String,
+    #[serde(default)]
+    pub source_ref: String,
+    pub title: String,
+    pub file_path: String,
+}
+
+#[tauri::command]
+pub fn transcribe_list_tasks(
+    db: State<'_, Arc<Database>>,
+) -> Result<Vec<TranscribeTaskRow>, String> {
+    db.list_transcribe_tasks().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn transcribe_enqueue_tasks(
+    db: State<'_, Arc<Database>>,
+    items: Vec<EnqueueTranscribeItem>,
+) -> Result<Vec<TranscribeTaskRow>, String> {
+    let mut created = Vec::new();
+    let base_now = dm_db::now_ms();
+    for (idx, item) in items.into_iter().enumerate() {
+        let path = item.file_path.trim().to_string();
+        if path.is_empty() {
+            continue;
+        }
+        let now = base_now + idx as i64;
+        let row = TranscribeTaskRow {
+            id: format!("tr-{now}-{idx:03}"),
+            source_type: item.source_type,
+            source_ref: item.source_ref,
+            title: item.title.trim().to_string(),
+            file_path: path,
+            duration_sec: 0,
+            status: "queued".into(),
+            percent: 0,
+            transcript: String::new(),
+            segments_json: "[]".into(),
+            error: None,
+            created_at: now,
+            updated_at: now,
+        };
+        db.insert_transcribe_task(&row).map_err(|e| e.to_string())?;
+        created.push(row);
+    }
+    Ok(created)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub fn transcribe_update_task(
+    db: State<'_, Arc<Database>>,
+    id: String,
+    status: String,
+    percent: i64,
+    duration_sec: Option<i64>,
+    transcript: Option<String>,
+    segments_json: Option<String>,
+    error: Option<String>,
+) -> Result<Option<TranscribeTaskRow>, String> {
+    db.update_transcribe_task(
+        &id,
+        &status,
+        percent,
+        duration_sec,
+        transcript.as_deref(),
+        segments_json.as_deref(),
+        error.as_deref(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn transcribe_remove_task(db: State<'_, Arc<Database>>, id: String) -> Result<(), String> {
+    db.delete_transcribe_task(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn transcribe_clear_completed(db: State<'_, Arc<Database>>) -> Result<usize, String> {
+    db.clear_completed_transcribe_tasks()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn transcribe_export_text(
+    default_name: String,
+    content: String,
+    ext: Option<String>,
+) -> Result<Option<String>, String> {
+    let ext_clean = ext.unwrap_or_else(|| "txt".into());
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .add_filter(&ext_clean.to_uppercase(), &[ext_clean.as_str()])
+            .save_file()
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(Some(path.display().to_string()))
 }

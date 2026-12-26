@@ -107,6 +107,20 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
+html,
+body {
+  overflow: hidden !important;
+  width: 100% !important;
+  overscroll-behavior: none;
+}
+
+/* Prevent macOS WKWebView backdrop-filter flicker when Modal/Drawer masks open */
+.ant-modal-mask,
+.ant-drawer-mask {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 /* Custom sleek scrollbars */
 ::-webkit-scrollbar {
   width: 8px;

@@ -6,6 +6,7 @@ members = [
   "crates/dm-db",
   "crates/dm-net",
   "crates/dm-download",
+  "crates/dm-live",
 ]
 
 [workspace.package]

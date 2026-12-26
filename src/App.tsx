@@ -19,11 +19,15 @@ import LoginModal from "./components/LoginModal";
 import Sidebar from "./components/Sidebar";
 import UpdateModal from "./components/UpdateModal";
 import { errorText } from "./format";
+import { transcribeQueue } from "./lib/transcribeQueue";
 import DownloadList from "./pages/DownloadList";
+import DouyinAccounts from "./pages/DouyinAccounts";
 import Feed from "./pages/Feed";
 import LinkParse from "./pages/LinkParse";
+import LiveMonitor from "./pages/LiveMonitor";
 import SearchDownload from "./pages/SearchDownload";
 import Settings from "./pages/Settings";
+import TranscribeCenter from "./pages/TranscribeCenter";
 import LocalMediaToolsPage from "./pages/tools/LocalMediaToolsPage";
 import MediaParsePage from "./pages/tools/MediaParsePage";
 import MediaTranscribePage from "./pages/tools/MediaTranscribePage";
@@ -161,6 +165,7 @@ export default function App({
     void reload();
     void syncAuth();
     if (!isDesktop) return;
+    void transcribeQueue.init();
     void getVersion()
       .then((resolved) => {
         setVersion(resolved);
@@ -325,7 +330,10 @@ export default function App({
                   onRequireLogin={openLoginPrompt}
                 />
               ) : null}
+              {id === "live" ? <LiveMonitor active={page === "live"} onNavigate={openPage} /> : null}
+              {id === "douyin-accounts" ? <DouyinAccounts active={page === "douyin-accounts"} /> : null}
               {id === "list" ? <DownloadList rows={rows} speeds={speeds} onNavigate={openPage} /> : null}
+              {id === "transcribe" ? <TranscribeCenter active={page === "transcribe"} /> : null}
               {id === "media-parse" ? (
                 <MediaParsePage
                   authed={authed}
