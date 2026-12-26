@@ -5,6 +5,10 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+// Tauri v2 在 dev 编译阶段也会校验 tauri.conf.json 中 bundle.resources 声明的路径是否存在。
+// 开发态实际从 extraResources/ 读取 sidecar，无需复制数百 MB 二进制，确保占位目录存在即可。
+fs.mkdirSync(path.join(root, "build", "bundle-resources", "active"), { recursive: true });
+
 if (process.platform === "darwin") {
   const arch = process.arch === "arm64" ? "arm64" : "x64";
   const dir = path.join(root, "extraResources", "darwin", arch);
