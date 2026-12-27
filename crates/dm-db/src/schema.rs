@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::DbError;
 
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 13;
 
 const CREATE_SQL: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS settings (
@@ -51,6 +51,9 @@ const CREATE_SQL: &[&str] = &[
         account_id TEXT NOT NULL DEFAULT '',
         record_mode TEXT NOT NULL DEFAULT 'none',
         transcribe_mode TEXT NOT NULL DEFAULT 'none',
+        record_quality TEXT NOT NULL DEFAULT 'origin',
+        segment_minutes INTEGER NOT NULL DEFAULT 30,
+        platform TEXT NOT NULL DEFAULT 'douyin',
         auto_start INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
@@ -93,6 +96,33 @@ const CREATE_SQL: &[&str] = &[
         error TEXT,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS live_recordings (
+        id TEXT PRIMARY KEY,
+        room_key TEXT NOT NULL,
+        anchor_name TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        file_path TEXT NOT NULL,
+        record_mode TEXT NOT NULL DEFAULT 'video',
+        quality TEXT NOT NULL DEFAULT 'origin',
+        duration_sec INTEGER NOT NULL DEFAULT 0,
+        file_size INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'recording',
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER NOT NULL DEFAULT 0
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_live_recordings_room_started ON live_recordings (room_key, started_at DESC)",
+    "CREATE TABLE IF NOT EXISTS live_record_prefs (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        save_dir TEXT NOT NULL DEFAULT '',
+        default_quality TEXT NOT NULL DEFAULT 'origin',
+        default_segment_minutes INTEGER NOT NULL DEFAULT 30,
+        safe_ts_remux INTEGER NOT NULL DEFAULT 1,
+        min_free_gb INTEGER NOT NULL DEFAULT 2,
+        notify_desktop INTEGER NOT NULL DEFAULT 1,
+        notify_webhook_url TEXT NOT NULL DEFAULT '',
+        notify_on_live INTEGER NOT NULL DEFAULT 1,
+        notify_on_end INTEGER NOT NULL DEFAULT 0
     )",
 ];
 
@@ -145,6 +175,12 @@ pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     }
     if version < 11 {
         run_step(conn, 11, ensure_transcribe_schema)?;
+    }
+    if version < 12 {
+        run_step(conn, 12, ensure_live_recording_v12)?;
+    }
+    if version < 13 {
+        run_step(conn, 13, ensure_live_platform_v13)?;
     }
     Ok(())
 }
@@ -323,5 +359,60 @@ fn ensure_transcribe_schema(conn: &Connection) -> Result<(), DbError> {
             updated_at INTEGER NOT NULL
         );",
     )?;
+    Ok(())
+}
+
+fn ensure_live_recording_v12(conn: &Connection) -> Result<(), DbError> {
+    if !column_exists(conn, "live_rooms", "record_quality")? {
+        conn.execute(
+            "ALTER TABLE live_rooms ADD COLUMN record_quality TEXT NOT NULL DEFAULT 'origin'",
+            [],
+        )?;
+    }
+    if !column_exists(conn, "live_rooms", "segment_minutes")? {
+        conn.execute(
+            "ALTER TABLE live_rooms ADD COLUMN segment_minutes INTEGER NOT NULL DEFAULT 30",
+            [],
+        )?;
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS live_recordings (
+            id TEXT PRIMARY KEY,
+            room_key TEXT NOT NULL,
+            anchor_name TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            file_path TEXT NOT NULL,
+            record_mode TEXT NOT NULL DEFAULT 'video',
+            quality TEXT NOT NULL DEFAULT 'origin',
+            duration_sec INTEGER NOT NULL DEFAULT 0,
+            file_size INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'recording',
+            started_at INTEGER NOT NULL,
+            ended_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_live_recordings_room_started ON live_recordings (room_key, started_at DESC);
+        CREATE TABLE IF NOT EXISTS live_record_prefs (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            save_dir TEXT NOT NULL DEFAULT '',
+            default_quality TEXT NOT NULL DEFAULT 'origin',
+            default_segment_minutes INTEGER NOT NULL DEFAULT 30,
+            safe_ts_remux INTEGER NOT NULL DEFAULT 1,
+            min_free_gb INTEGER NOT NULL DEFAULT 2,
+            notify_desktop INTEGER NOT NULL DEFAULT 1,
+            notify_webhook_url TEXT NOT NULL DEFAULT '',
+            notify_on_live INTEGER NOT NULL DEFAULT 1,
+            notify_on_end INTEGER NOT NULL DEFAULT 0
+        );",
+    )?;
+    Ok(())
+}
+
+fn ensure_live_platform_v13(conn: &Connection) -> Result<(), DbError> {
+    if !column_exists(conn, "live_rooms", "platform")? {
+        conn.execute(
+            "ALTER TABLE live_rooms ADD COLUMN platform TEXT NOT NULL DEFAULT 'douyin'",
+            [],
+        )?;
+    }
     Ok(())
 }

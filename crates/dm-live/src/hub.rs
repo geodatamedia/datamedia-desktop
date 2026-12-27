@@ -13,9 +13,11 @@ use tokio::sync::{mpsc, Mutex, RwLock, Semaphore};
 use tokio::task::JoinHandle;
 
 use crate::douyin::{
-    build_http_client, build_ws_push_url, build_x_ms_stub, extract_first_url, extract_web_rid,
-    fetch_im_init, resolve_room, LiveError, DEFAULT_UA,
+    build_http_client, build_ws_push_url, build_x_ms_stub, extract_first_url, fetch_im_init,
+    LiveError, ResolvedRoom, DEFAULT_UA,
 };
+use crate::platforms::{resolve_platform_room, Platform};
+use crate::session::{RecordingSession, RecordingStateDelta};
 
 pub type SignFuture<'a> = Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
 
@@ -27,13 +29,16 @@ use crate::proto::{
     decode_live_message, decode_push_frame, decode_response, decompress_frame_payload,
     encode_ack_frame, encode_heartbeat_frame, DecodedLiveMessage,
 };
-use crate::recorder::{normalize_record_mode, normalize_transcribe_mode, LiveRecorder};
+use crate::recorder::{
+    disk_free_bytes, normalize_record_mode, normalize_record_quality, normalize_transcribe_mode,
+};
 use crate::ws::{WsClient, WsFrame};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveRoomSnapshot {
     pub id: String,
+    pub platform: String,
     pub web_rid: String,
     pub source_url: String,
     pub room_id: String,
@@ -46,8 +51,12 @@ pub struct LiveRoomSnapshot {
     pub account_name: String,
     pub record_mode: String, // none | video | audio
     pub transcribe_mode: String, // none | after_live | realtime
+    pub record_quality: String, // origin | hd | sd | ld
+    pub segment_minutes: i64, // 0 | 30 | 60
     pub recording: bool,
     pub record_path: Option<String>,
+    pub record_duration_sec: u64,
+    pub record_bytes: u64,
     pub status: String, // idle | polling | connecting | live | offline | error
     pub error: Option<String>,
     pub viewer_count: i64,
@@ -83,10 +92,12 @@ pub struct LiveDashboardSnapshot {
     pub rooms: Vec<LiveRoomSnapshot>,
     pub total_rooms: usize,
     pub live_rooms: usize,
+    pub recording_rooms: usize,
     pub polling_rooms: usize,
     pub total_chats: i64,
     pub total_diamonds: i64,
     pub total_alerts: i64,
+    pub disk_free_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,6 +131,9 @@ struct RoomRuntime {
     last_event_at: i64,
     recording: bool,
     record_path: Option<String>,
+    record_duration_sec: u64,
+    record_bytes: u64,
+    manual_record_override: Option<String>,
 }
 
 impl RoomRuntime {
@@ -137,6 +151,9 @@ impl RoomRuntime {
             last_event_at: 0,
             recording: false,
             record_path: None,
+            record_duration_sec: 0,
+            record_bytes: 0,
+            manual_record_override: None,
         }
     }
 
@@ -147,6 +164,7 @@ impl RoomRuntime {
             .unwrap_or_default();
         LiveRoomSnapshot {
             id: self.row.id.clone(),
+            platform: Platform::parse(&self.row.platform).as_str().to_string(),
             web_rid: self.row.web_rid.clone(),
             source_url: self.row.source_url.clone(),
             room_id: self.row.room_id.clone(),
@@ -159,8 +177,12 @@ impl RoomRuntime {
             account_name,
             record_mode: normalize_record_mode(&self.row.record_mode).to_string(),
             transcribe_mode: normalize_transcribe_mode(&self.row.transcribe_mode).to_string(),
+            record_quality: normalize_record_quality(&self.row.record_quality).to_string(),
+            segment_minutes: self.row.segment_minutes.max(0),
             recording: self.recording,
             record_path: self.record_path.clone(),
+            record_duration_sec: self.record_duration_sec,
+            record_bytes: self.record_bytes,
             status: self.status.clone(),
             error: self.error.clone(),
             viewer_count: self.viewer_count,
@@ -275,6 +297,7 @@ impl LiveMonitorHub {
 
         let total_rooms = rooms.len();
         let live_rooms = rooms.iter().filter(|r| r.status == "live").count();
+        let recording_rooms = rooms.iter().filter(|r| r.recording).count();
         let polling_rooms = rooms
             .iter()
             .filter(|r| matches!(r.status.as_str(), "polling" | "connecting" | "offline"))
@@ -282,16 +305,32 @@ impl LiveMonitorHub {
         let total_chats: i64 = rooms.iter().map(|r| r.chat_count).sum();
         let total_diamonds: i64 = rooms.iter().map(|r| r.diamond_total).sum();
         let total_alerts: i64 = rooms.iter().map(|r| r.alert_count).sum();
+        let base_dir = self.effective_record_base_dir();
+        let disk_free = disk_free_bytes(&base_dir).unwrap_or(0);
 
         LiveDashboardSnapshot {
             rooms,
             total_rooms,
             live_rooms,
+            recording_rooms,
             polling_rooms,
             total_chats,
             total_diamonds,
             total_alerts,
+            disk_free_bytes: disk_free,
         }
+    }
+
+    fn effective_record_base_dir(&self) -> PathBuf {
+        if let Ok(prefs) = self.db.get_live_record_prefs() {
+            if !prefs.save_dir.trim().is_empty() {
+                return PathBuf::from(prefs.save_dir.trim());
+            }
+        }
+        self.db
+            .settings()
+            .map(|s| PathBuf::from(s.download_dir))
+            .unwrap_or_else(|_| PathBuf::from("."))
     }
 
     pub async fn set_focused_room(&self, room_key: Option<String>) {
@@ -328,6 +367,8 @@ impl LiveMonitorHub {
         account_id: String,
         record_mode: String,
         transcribe_mode: String,
+        record_quality: String,
+        segment_minutes: i64,
         auto_start: bool,
     ) -> Result<Vec<LiveRoomSnapshot>, LiveError> {
         let mut created = Vec::new();
@@ -336,6 +377,8 @@ impl LiveMonitorHub {
         let account_id_clean = account_id.trim().to_string();
         let rec_mode = normalize_record_mode(&record_mode).to_string();
         let tr_mode = normalize_transcribe_mode(&transcribe_mode).to_string();
+        let rec_quality = normalize_record_quality(&record_quality).to_string();
+        let seg_mins = segment_minutes.max(0);
         let account_names = self.account_name_map();
 
         for raw in inputs {
@@ -344,16 +387,19 @@ impl LiveMonitorHub {
                 continue;
             }
             let source_url = extract_first_url(trimmed);
-            let web_rid = extract_web_rid(&source_url);
+            let platform = Platform::detect(&source_url);
+            let web_rid = platform.extract_room_key(&source_url);
             if web_rid.is_empty() && !source_url.starts_with("http") {
                 continue;
             }
 
-            // 去重：同 web_rid 或同 source_url 不重复添加
+            // 去重：同平台同房间号或同 source_url 不重复添加
             {
                 let guard = self.runtimes.read().await;
                 let exists = guard.values().any(|rt| {
-                    (!web_rid.is_empty() && rt.row.web_rid == web_rid)
+                    (!web_rid.is_empty()
+                        && Platform::parse(&rt.row.platform) == platform
+                        && rt.row.web_rid == web_rid)
                         || rt.row.source_url == source_url
                 });
                 if exists {
@@ -366,6 +412,7 @@ impl LiveMonitorHub {
             let id = format!("live-{now}-{suffix:08x}");
             let row = LiveRoomRow {
                 id: id.clone(),
+                platform: platform.as_str().to_string(),
                 web_rid: web_rid.clone(),
                 source_url: if source_url.starts_with("http") {
                     source_url
@@ -382,6 +429,8 @@ impl LiveMonitorHub {
                 account_id: account_id_clean.clone(),
                 record_mode: rec_mode.clone(),
                 transcribe_mode: tr_mode.clone(),
+                record_quality: rec_quality.clone(),
+                segment_minutes: seg_mins,
                 auto_start,
                 created_at: now,
                 updated_at: now,
@@ -408,9 +457,12 @@ impl LiveMonitorHub {
         account_id: &str,
         record_mode: &str,
         transcribe_mode: &str,
+        record_quality: &str,
+        segment_minutes: i64,
     ) -> Result<Option<LiveRoomSnapshot>, LiveError> {
         let rec_mode = normalize_record_mode(record_mode);
         let tr_mode = normalize_transcribe_mode(transcribe_mode);
+        let rec_quality = normalize_record_quality(record_quality);
         let updated = self.db.update_live_room_rules(
             id,
             tag.trim(),
@@ -419,6 +471,8 @@ impl LiveMonitorHub {
             account_id.trim(),
             rec_mode,
             tr_mode,
+            rec_quality,
+            segment_minutes.max(0),
         )?;
         if let Some(row) = updated {
             let account_names = self.account_name_map();
@@ -429,6 +483,27 @@ impl LiveMonitorHub {
             }
         }
         Ok(None)
+    }
+
+    /// 独立手动启停某个直播间的录制（不中断当前弹幕监控连接）。
+    pub async fn toggle_room_recording(&self, id: &str, enable: bool, mode: Option<String>) {
+        let mut guard = self.runtimes.write().await;
+        if let Some(rt) = guard.get_mut(id) {
+            if enable {
+                let target_mode = mode
+                    .as_deref()
+                    .map(normalize_record_mode)
+                    .filter(|m| *m != "none")
+                    .or_else(|| {
+                        let m = normalize_record_mode(&rt.row.record_mode);
+                        if m != "none" { Some(m) } else { Some("video") }
+                    })
+                    .unwrap_or("video");
+                rt.manual_record_override = Some(target_mode.to_string());
+            } else {
+                rt.manual_record_override = Some("none".to_string());
+            }
+        }
     }
 
     pub async fn clear_account_binding(&self, account_id: &str) {
@@ -579,8 +654,15 @@ impl LiveMonitorHub {
                         None => self.global_cookie.read().await.clone(),
                     }
                 };
-                let res =
-                    resolve_room(&client, &row.source_url, &row.web_rid, &effective_cookie).await;
+                let platform = Platform::parse(&row.platform);
+                let res = resolve_platform_room(
+                    &client,
+                    platform,
+                    &row.source_url,
+                    &row.web_rid,
+                    &effective_cookie,
+                )
+                .await;
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 res
             };
@@ -634,6 +716,16 @@ impl LiveMonitorHub {
                 backoff_secs = 3;
                 let jitter = crate::random_range_u64(0, 20);
                 tokio::time::sleep(Duration::from_secs(45 + jitter)).await;
+                continue;
+            }
+
+            // 非弹幕推送平台（B站 / 快手 / 虎牙 / 小红书 / TikTok）：
+            // 直接进入统一开播值守与录制会话
+            if !Platform::parse(&row.platform).supports_danmaku() {
+                backoff_secs = 3;
+                self.run_polling_live_session(&room_key, &row, &room).await;
+                let jitter = crate::random_range_u64(2, 8);
+                tokio::time::sleep(Duration::from_secs(10 + jitter)).await;
                 continue;
             }
 
@@ -703,61 +795,18 @@ impl LiveMonitorHub {
             backoff_secs = 3;
             self.set_room_status(&room_key, "live", None).await;
 
-            // 若勾选了录制或自动转文本，开播连接成功后同步启动后台录制 / 实时切片
-            let rec_mode = normalize_record_mode(&row.record_mode);
-            let tr_mode = normalize_transcribe_mode(&row.transcribe_mode);
-            let effective_rec_mode = if rec_mode != "none" {
-                rec_mode
-            } else if tr_mode == "after_live" {
-                "audio"
-            } else {
-                "none"
-            };
             let ffmpeg = self.ffmpeg_path.read().await.clone();
-            let dl_dir = self
-                .db
-                .settings()
-                .map(|s| PathBuf::from(s.download_dir))
-                .unwrap_or_else(|_| PathBuf::from("."));
-            let label = if !room.anchor_name.is_empty() {
-                room.anchor_name.clone()
-            } else {
-                room.web_rid.clone()
-            };
-
-            let mut recorder: Option<LiveRecorder> = None;
-            if effective_rec_mode != "none" && !room.stream_url.is_empty() {
-                match LiveRecorder::start(&ffmpeg, &room.stream_url, &dl_dir, &label, effective_rec_mode) {
-                    Ok(rec) => {
-                        let out_str = rec.output_path.display().to_string();
-                        {
-                            let mut guard = self.runtimes.write().await;
-                            if let Some(rt) = guard.get_mut(&room_key) {
-                                rt.recording = true;
-                                rt.record_path = Some(out_str);
-                            }
-                        }
-                        recorder = Some(rec);
-                    }
-                    Err(e) => {
-                        if cfg!(debug_assertions) {
-                            eprintln!("[dm-live] recorder start failed room={}: {e}", room.web_rid);
-                        }
-                    }
-                }
-            }
-
-            let mut seg_recorder: Option<LiveRecorder> = None;
-            if tr_mode == "realtime" && !room.stream_url.is_empty() {
-                if let Ok(seg) = LiveRecorder::start_segmented_audio(
-                    &ffmpeg,
-                    &room.stream_url,
-                    &dl_dir,
-                    &label,
-                ) {
-                    seg_recorder = Some(seg);
-                }
-            }
+            let dl_dir = self.effective_record_base_dir();
+            let (mut rec_session, init_delta) = RecordingSession::start(
+                self.db.clone(),
+                self.ui_tx.clone(),
+                room_key.clone(),
+                &row,
+                &room,
+                ffmpeg,
+                dl_dir,
+            );
+            self.apply_recording_delta(&room_key, init_delta, true).await;
 
             // 读写分离：独立读协程永远不会被 select! 中途取消，避免半帧数据丢失或流错位
             let (mut ws_reader, mut ws_writer) = ws.split();
@@ -796,20 +845,11 @@ impl LiveMonitorHub {
                         if ws_writer.send_binary(&hb).await.is_err() {
                             break;
                         }
-                        if let Some(seg) = seg_recorder.as_mut() {
-                            for seg_path in seg.collect_ready_segments(false) {
-                                let seg_name = seg_path
-                                    .file_stem()
-                                    .and_then(|s| s.to_str())
-                                    .unwrap_or("实时片段")
-                                    .to_string();
-                                let _ = self.ui_tx.send(LiveHubEvent::RecordReady(LiveRecordReady {
-                                    room_key: room_key.clone(),
-                                    anchor_name: label.clone(),
-                                    title: format!("{label} · {seg_name}"),
-                                    file_path: seg_path.display().to_string(),
-                                    mode: "realtime".into(),
-                                }));
+                        if let Some(warn) = rec_session.tick_maintenance() {
+                            let mut guard = self.runtimes.write().await;
+                            if let Some(rt) = guard.get_mut(&room_key) {
+                                rt.recording = rec_session.is_recording();
+                                rt.error = Some(warn);
                             }
                         }
                     }
@@ -817,6 +857,7 @@ impl LiveMonitorHub {
                         self.flush_expired_gifts(&room_key, &mut pending_gifts, &mut recent_badge_gifts, false).await;
                         let now = Instant::now();
                         recent_badge_gifts.retain(|_, t| now.duration_since(*t) < Duration::from_secs(10));
+                        self.sync_recording_controls(&room_key, &mut rec_session).await;
                     }
                     maybe_frame = frame_rx.recv() => {
                         let Some(frame_res) = maybe_frame else {
@@ -883,47 +924,8 @@ impl LiveMonitorHub {
                 }
             }
             reader_task.abort();
-            let mut finished_record_path: Option<PathBuf> = None;
-            if let Some(mut rec) = recorder.take() {
-                rec.stop();
-                finished_record_path = Some(rec.output_path.clone());
-            }
-            if let Some(mut seg) = seg_recorder.take() {
-                seg.stop();
-                for seg_path in seg.collect_ready_segments(true) {
-                    let seg_name = seg_path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("实时片段")
-                        .to_string();
-                    let _ = self.ui_tx.send(LiveHubEvent::RecordReady(LiveRecordReady {
-                        room_key: room_key.clone(),
-                        anchor_name: label.clone(),
-                        title: format!("{label} · {seg_name}"),
-                        file_path: seg_path.display().to_string(),
-                        mode: "realtime".into(),
-                    }));
-                }
-            }
-            if tr_mode == "after_live" {
-                if let Some(path) = finished_record_path {
-                    if std::fs::metadata(&path).map(|m| m.len() > 2048).unwrap_or(false) {
-                        let _ = self.ui_tx.send(LiveHubEvent::RecordReady(LiveRecordReady {
-                            room_key: room_key.clone(),
-                            anchor_name: label.clone(),
-                            title: format!("{label} · 直播录制"),
-                            file_path: path.display().to_string(),
-                            mode: "after_live".into(),
-                        }));
-                    }
-                }
-            }
-            {
-                let mut guard = self.runtimes.write().await;
-                if let Some(rt) = guard.get_mut(&room_key) {
-                    rt.recording = false;
-                }
-            }
+            let last_path = rec_session.finish(stream_ended);
+            self.clear_recording_runtime(&room_key, last_path).await;
 
             // 断线/下播时结算所有未完结的连击礼物
             self.flush_expired_gifts(&room_key, &mut pending_gifts, &mut recent_badge_gifts, true)
@@ -941,6 +943,161 @@ impl LiveMonitorHub {
                 let jitter = crate::random_range_u64(1, 4);
                 tokio::time::sleep(Duration::from_secs(backoff_secs + jitter)).await;
                 backoff_secs = (backoff_secs * 2).min(30);
+            }
+        }
+    }
+
+    /// 非弹幕推送平台（B站 / 快手 / 虎牙 / 小红书 / TikTok）统一开播值守与录制会话。
+    async fn run_polling_live_session(
+        &self,
+        room_key: &str,
+        row: &LiveRoomRow,
+        room: &ResolvedRoom,
+    ) {
+        self.set_room_status(room_key, "live", None).await;
+        let ffmpeg = self.ffmpeg_path.read().await.clone();
+        let dl_dir = self.effective_record_base_dir();
+        let (mut rec_session, init_delta) = RecordingSession::start(
+            self.db.clone(),
+            self.ui_tx.clone(),
+            room_key.to_string(),
+            row,
+            room,
+            ffmpeg,
+            dl_dir,
+        );
+        self.apply_recording_delta(room_key, init_delta, true).await;
+
+        let mut fast_tick = tokio::time::interval(Duration::from_secs(2));
+        let mut seg_tick = tokio::time::interval(Duration::from_secs(10));
+        let mut status_tick = tokio::time::interval(Duration::from_secs(20));
+        status_tick.tick().await;
+        let platform = Platform::parse(&row.platform);
+        let mut stream_ended = false;
+        let mut consecutive_poll_errors = 0u32;
+
+        loop {
+            tokio::select! {
+                _ = fast_tick.tick() => {
+                    if !self.sync_recording_controls(room_key, &mut rec_session).await {
+                        break;
+                    }
+                }
+                _ = seg_tick.tick() => {
+                    if let Some(warn) = rec_session.tick_maintenance() {
+                        let mut guard = self.runtimes.write().await;
+                        if let Some(rt) = guard.get_mut(room_key) {
+                            rt.recording = rec_session.is_recording();
+                            rt.error = Some(warn);
+                        }
+                    }
+                }
+                _ = status_tick.tick() => {
+                    let proxy = self.resolve_proxy();
+                    if let Ok(client) = build_http_client(proxy.as_deref()) {
+                        match resolve_platform_room(
+                            &client,
+                            platform,
+                            &row.source_url,
+                            &row.web_rid,
+                            &row.cookie,
+                        )
+                        .await
+                        {
+                            Ok(fresh) => {
+                                consecutive_poll_errors = 0;
+                                if !fresh.is_live {
+                                    stream_ended = true;
+                                    break;
+                                }
+                                let mut guard = self.runtimes.write().await;
+                                if let Some(rt) = guard.get_mut(room_key) {
+                                    if fresh.viewer_count > 0 {
+                                        rt.viewer_count = fresh.viewer_count;
+                                    }
+                                    if !fresh.title.is_empty() {
+                                        rt.row.title = fresh.title;
+                                    }
+                                }
+                            }
+                            Err(_) => {
+                                consecutive_poll_errors += 1;
+                                if consecutive_poll_errors >= 5 && !rec_session.is_recording() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let last_path = rec_session.finish(stream_ended);
+        self.clear_recording_runtime(room_key, last_path).await;
+        self.set_room_status(room_key, if stream_ended { "offline" } else { "polling" }, None)
+            .await;
+    }
+
+    async fn apply_recording_delta(
+        &self,
+        room_key: &str,
+        delta: RecordingStateDelta,
+        reset_override: bool,
+    ) {
+        let mut guard = self.runtimes.write().await;
+        if let Some(rt) = guard.get_mut(room_key) {
+            rt.recording = delta.recording;
+            if let Some(path) = delta.record_path {
+                rt.record_path = Some(path);
+            }
+            if delta.recording {
+                rt.record_duration_sec = 0;
+                rt.record_bytes = 0;
+            }
+            if let Some(warn) = delta.warning {
+                rt.error = Some(warn);
+            }
+            if reset_override {
+                rt.manual_record_override = None;
+            }
+        }
+    }
+
+    /// 同步手动「开录/停录」按钮并刷新实时录制时长与体积；返回 `false` 表示录制进程已退出。
+    async fn sync_recording_controls(&self, room_key: &str, session: &mut RecordingSession) -> bool {
+        let manual_req = {
+            let mut guard = self.runtimes.write().await;
+            guard
+                .get_mut(room_key)
+                .and_then(|rt| rt.manual_record_override.take())
+        };
+        if let Some(req_mode) = manual_req {
+            let delta = session.apply_manual_toggle(&req_mode);
+            self.apply_recording_delta(room_key, delta, false).await;
+        }
+        match session.poll_telemetry() {
+            Ok(Some((dur_sec, bytes))) => {
+                let mut guard = self.runtimes.write().await;
+                if let Some(rt) = guard.get_mut(room_key) {
+                    rt.recording = true;
+                    rt.record_duration_sec = dur_sec;
+                    rt.record_bytes = bytes;
+                }
+                true
+            }
+            Ok(None) => true,
+            Err(()) => false,
+        }
+    }
+
+    async fn clear_recording_runtime(&self, room_key: &str, last_path: Option<String>) {
+        let mut guard = self.runtimes.write().await;
+        if let Some(rt) = guard.get_mut(room_key) {
+            rt.recording = false;
+            rt.record_duration_sec = 0;
+            rt.record_bytes = 0;
+            if let Some(p) = last_path {
+                rt.record_path = Some(p);
             }
         }
     }

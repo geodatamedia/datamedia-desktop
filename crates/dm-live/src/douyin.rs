@@ -32,6 +32,27 @@ pub struct ResolvedRoom {
     pub ttwid: String,
     pub cookie_header: String,
     pub stream_url: String,
+    pub stream_urls: std::collections::HashMap<String, String>,
+}
+
+impl ResolvedRoom {
+    /// 按用户选择的清晰度档位选流（origin/hd/sd/ld），缺档自动优雅降级。
+    pub fn select_stream_url(&self, quality: &str) -> &str {
+        let order: &[&str] = match quality.trim().to_ascii_lowercase().as_str() {
+            "hd" => &["hd", "origin", "sd", "ld", "default"],
+            "sd" => &["sd", "ld", "hd", "origin", "default"],
+            "ld" => &["ld", "sd", "hd", "origin", "default"],
+            _ => &["origin", "hd", "sd", "ld", "default"],
+        };
+        for key in order {
+            if let Some(u) = self.stream_urls.get(*key) {
+                if !u.trim().is_empty() {
+                    return u.as_str();
+                }
+            }
+        }
+        self.stream_url.as_str()
+    }
 }
 
 /// 从用户输入（直播间 URL / 分享文案 / 纯房间号）提取 web_rid。
@@ -248,7 +269,15 @@ pub async fn resolve_room(
         .map(str::to_string)
         .unwrap_or_else(random_unique_id);
 
-    let stream_url = extract_stream_url(room_obj);
+    let stream_urls = extract_stream_urls(room_obj);
+    let stream_url = stream_urls
+        .get("origin")
+        .or_else(|| stream_urls.get("hd"))
+        .or_else(|| stream_urls.get("sd"))
+        .or_else(|| stream_urls.get("ld"))
+        .or_else(|| stream_urls.get("default"))
+        .cloned()
+        .unwrap_or_default();
 
     Ok(ResolvedRoom {
         web_rid,
@@ -262,6 +291,7 @@ pub async fn resolve_room(
         ttwid,
         cookie_header,
         stream_url,
+        stream_urls,
     })
 }
 
@@ -291,31 +321,65 @@ fn pick_quality_url(map: &serde_json::Value) -> String {
     String::new()
 }
 
-fn extract_stream_url(room_obj: &serde_json::Value) -> String {
+fn insert_quality_map(
+    out: &mut std::collections::HashMap<String, String>,
+    map_val: &serde_json::Value,
+) {
+    let Some(obj) = map_val.as_object() else {
+        return;
+    };
+    let mappings: &[(&str, &[&str])] = &[
+        ("origin", &["FULL_HD1", "ORIGIN", "UHD"]),
+        ("hd", &["HD1"]),
+        ("sd", &["SD2"]),
+        ("ld", &["SD1"]),
+    ];
+    for (norm_key, raw_keys) in mappings {
+        if out.contains_key(*norm_key) {
+            continue;
+        }
+        for rk in *raw_keys {
+            if let Some(u) = obj
+                .get(*rk)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| s.starts_with("http"))
+            {
+                out.insert((*norm_key).to_string(), u.to_string());
+                break;
+            }
+        }
+    }
+    if !out.contains_key("default") {
+        let fallback = pick_quality_url(map_val);
+        if !fallback.is_empty() {
+            out.insert("default".to_string(), fallback);
+        }
+    }
+}
+
+fn extract_stream_urls(room_obj: &serde_json::Value) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
     let Some(su) = room_obj.get("stream_url") else {
-        return String::new();
+        return out;
     };
     if let Some(flv_map) = su.get("flv_pull_url") {
-        let u = pick_quality_url(flv_map);
-        if !u.is_empty() {
-            return u;
-        }
+        insert_quality_map(&mut out, flv_map);
     }
     if let Some(hls_map) = su.get("hls_pull_url_map") {
-        let u = pick_quality_url(hls_map);
-        if !u.is_empty() {
-            return u;
+        insert_quality_map(&mut out, hls_map);
+    }
+    if !out.contains_key("default") {
+        if let Some(hls) = su
+            .get("hls_pull_url")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| s.starts_with("http"))
+        {
+            out.insert("default".to_string(), hls.to_string());
         }
     }
-    if let Some(hls) = su
-        .get("hls_pull_url")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| s.starts_with("http"))
-    {
-        return hls.to_string();
-    }
-    String::new()
+    out
 }
 
 pub const WEBCAST_SDK_VERSION: &str = "1.0.15";

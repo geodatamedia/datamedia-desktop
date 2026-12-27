@@ -19,6 +19,7 @@ pub struct DouyinAccountRow {
 #[serde(rename_all = "camelCase")]
 pub struct LiveRoomRow {
     pub id: String,
+    pub platform: String,
     pub web_rid: String,
     pub source_url: String,
     pub room_id: String,
@@ -31,9 +32,58 @@ pub struct LiveRoomRow {
     pub account_id: String,
     pub record_mode: String,
     pub transcribe_mode: String,
+    pub record_quality: String,
+    pub segment_minutes: i64,
     pub auto_start: bool,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveRecordingRow {
+    pub id: String,
+    pub room_key: String,
+    pub anchor_name: String,
+    pub title: String,
+    pub file_path: String,
+    pub record_mode: String,
+    pub quality: String,
+    pub duration_sec: i64,
+    pub file_size: i64,
+    pub status: String,
+    pub started_at: i64,
+    pub ended_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveRecordPrefs {
+    pub save_dir: String,
+    pub default_quality: String,
+    pub default_segment_minutes: i64,
+    pub safe_ts_remux: bool,
+    pub min_free_gb: i64,
+    pub notify_desktop: bool,
+    pub notify_webhook_url: String,
+    pub notify_on_live: bool,
+    pub notify_on_end: bool,
+}
+
+impl Default for LiveRecordPrefs {
+    fn default() -> Self {
+        Self {
+            save_dir: String::new(),
+            default_quality: "origin".into(),
+            default_segment_minutes: 30,
+            safe_ts_remux: true,
+            min_free_gb: 2,
+            notify_desktop: true,
+            notify_webhook_url: String::new(),
+            notify_on_live: true,
+            notify_on_end: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,21 +121,24 @@ pub struct NewLiveEvent {
 fn map_room(row: &rusqlite::Row<'_>) -> rusqlite::Result<LiveRoomRow> {
     Ok(LiveRoomRow {
         id: row.get(0)?,
-        web_rid: row.get(1)?,
-        source_url: row.get(2)?,
-        room_id: row.get(3)?,
-        anchor_name: row.get(4)?,
-        title: row.get(5)?,
-        tag: row.get(6)?,
-        keywords: row.get(7)?,
-        min_gift_diamond: row.get(8)?,
-        cookie: row.get(9)?,
-        account_id: row.get(10)?,
-        record_mode: row.get(11)?,
-        transcribe_mode: row.get(12)?,
-        auto_start: row.get::<_, i64>(13)? != 0,
-        created_at: row.get(14)?,
-        updated_at: row.get(15)?,
+        platform: row.get(1)?,
+        web_rid: row.get(2)?,
+        source_url: row.get(3)?,
+        room_id: row.get(4)?,
+        anchor_name: row.get(5)?,
+        title: row.get(6)?,
+        tag: row.get(7)?,
+        keywords: row.get(8)?,
+        min_gift_diamond: row.get(9)?,
+        cookie: row.get(10)?,
+        account_id: row.get(11)?,
+        record_mode: row.get(12)?,
+        transcribe_mode: row.get(13)?,
+        record_quality: row.get(14)?,
+        segment_minutes: row.get(15)?,
+        auto_start: row.get::<_, i64>(16)? != 0,
+        created_at: row.get(17)?,
+        updated_at: row.get(18)?,
     })
 }
 
@@ -119,8 +172,9 @@ fn map_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<LiveEventRow> {
 
 pub fn list_live_rooms(conn: &Connection) -> Result<Vec<LiveRoomRow>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, web_rid, source_url, room_id, anchor_name, title, tag, keywords,
-                min_gift_diamond, cookie, account_id, record_mode, transcribe_mode, auto_start, created_at, updated_at
+        "SELECT id, platform, web_rid, source_url, room_id, anchor_name, title, tag, keywords,
+                min_gift_diamond, cookie, account_id, record_mode, transcribe_mode,
+                record_quality, segment_minutes, auto_start, created_at, updated_at
          FROM live_rooms
          ORDER BY created_at DESC, id DESC",
     )?;
@@ -134,8 +188,9 @@ pub fn list_live_rooms(conn: &Connection) -> Result<Vec<LiveRoomRow>, DbError> {
 
 pub fn get_live_room(conn: &Connection, id: &str) -> Result<Option<LiveRoomRow>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, web_rid, source_url, room_id, anchor_name, title, tag, keywords,
-                min_gift_diamond, cookie, account_id, record_mode, transcribe_mode, auto_start, created_at, updated_at
+        "SELECT id, platform, web_rid, source_url, room_id, anchor_name, title, tag, keywords,
+                min_gift_diamond, cookie, account_id, record_mode, transcribe_mode,
+                record_quality, segment_minutes, auto_start, created_at, updated_at
          FROM live_rooms WHERE id = ?1",
     )?;
     let mut rows = stmt.query_map(params![id], map_room)?;
@@ -146,13 +201,20 @@ pub fn get_live_room(conn: &Connection, id: &str) -> Result<Option<LiveRoomRow>,
 }
 
 pub fn insert_live_room(conn: &Connection, room: &LiveRoomRow) -> Result<(), DbError> {
+    let platform = if room.platform.trim().is_empty() {
+        "douyin"
+    } else {
+        room.platform.trim()
+    };
     conn.execute(
         "INSERT INTO live_rooms (
-            id, web_rid, source_url, room_id, anchor_name, title, tag, keywords,
-            min_gift_diamond, cookie, account_id, record_mode, transcribe_mode, auto_start, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            id, platform, web_rid, source_url, room_id, anchor_name, title, tag, keywords,
+            min_gift_diamond, cookie, account_id, record_mode, transcribe_mode,
+            record_quality, segment_minutes, auto_start, created_at, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         params![
             room.id,
+            platform,
             room.web_rid,
             room.source_url,
             room.room_id,
@@ -165,6 +227,8 @@ pub fn insert_live_room(conn: &Connection, room: &LiveRoomRow) -> Result<(), DbE
             room.account_id,
             room.record_mode,
             room.transcribe_mode,
+            room.record_quality,
+            room.segment_minutes,
             if room.auto_start { 1 } else { 0 },
             room.created_at,
             room.updated_at,
@@ -205,12 +269,15 @@ pub fn update_live_room_rules(
     account_id: &str,
     record_mode: &str,
     transcribe_mode: &str,
+    record_quality: &str,
+    segment_minutes: i64,
     updated_at: i64,
 ) -> Result<Option<LiveRoomRow>, DbError> {
     conn.execute(
         "UPDATE live_rooms
          SET tag = ?2, keywords = ?3, min_gift_diamond = ?4, account_id = ?5,
-             record_mode = ?6, transcribe_mode = ?7, updated_at = ?8
+             record_mode = ?6, transcribe_mode = ?7, record_quality = ?8,
+             segment_minutes = ?9, updated_at = ?10
          WHERE id = ?1",
         params![
             id,
@@ -220,10 +287,158 @@ pub fn update_live_room_rules(
             account_id,
             record_mode,
             transcribe_mode,
+            record_quality,
+            segment_minutes.max(0),
             updated_at
         ],
     )?;
     get_live_room(conn, id)
+}
+
+fn map_recording(row: &rusqlite::Row<'_>) -> rusqlite::Result<LiveRecordingRow> {
+    Ok(LiveRecordingRow {
+        id: row.get(0)?,
+        room_key: row.get(1)?,
+        anchor_name: row.get(2)?,
+        title: row.get(3)?,
+        file_path: row.get(4)?,
+        record_mode: row.get(5)?,
+        quality: row.get(6)?,
+        duration_sec: row.get(7)?,
+        file_size: row.get(8)?,
+        status: row.get(9)?,
+        started_at: row.get(10)?,
+        ended_at: row.get(11)?,
+    })
+}
+
+pub fn list_live_recordings(
+    conn: &Connection,
+    room_key: Option<&str>,
+    limit: usize,
+) -> Result<Vec<LiveRecordingRow>, DbError> {
+    let cap = limit.clamp(1, 2000) as i64;
+    let mut out = Vec::new();
+    if let Some(rk) = room_key.filter(|s| !s.is_empty()) {
+        let mut stmt = conn.prepare(
+            "SELECT id, room_key, anchor_name, title, file_path, record_mode, quality,
+                    duration_sec, file_size, status, started_at, ended_at
+             FROM live_recordings
+             WHERE room_key = ?1
+             ORDER BY started_at DESC, id DESC
+             LIMIT ?2",
+        )?;
+        for item in stmt.query_map(params![rk, cap], map_recording)? {
+            out.push(item?);
+        }
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, room_key, anchor_name, title, file_path, record_mode, quality,
+                    duration_sec, file_size, status, started_at, ended_at
+             FROM live_recordings
+             ORDER BY started_at DESC, id DESC
+             LIMIT ?1",
+        )?;
+        for item in stmt.query_map(params![cap], map_recording)? {
+            out.push(item?);
+        }
+    }
+    Ok(out)
+}
+
+pub fn upsert_live_recording(conn: &Connection, rec: &LiveRecordingRow) -> Result<(), DbError> {
+    conn.execute(
+        "INSERT INTO live_recordings (
+            id, room_key, anchor_name, title, file_path, record_mode, quality,
+            duration_sec, file_size, status, started_at, ended_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        ON CONFLICT(id) DO UPDATE SET
+            anchor_name = excluded.anchor_name,
+            title = excluded.title,
+            file_path = excluded.file_path,
+            duration_sec = excluded.duration_sec,
+            file_size = excluded.file_size,
+            status = excluded.status,
+            ended_at = excluded.ended_at",
+        params![
+            rec.id,
+            rec.room_key,
+            rec.anchor_name,
+            rec.title,
+            rec.file_path,
+            rec.record_mode,
+            rec.quality,
+            rec.duration_sec,
+            rec.file_size,
+            rec.status,
+            rec.started_at,
+            rec.ended_at,
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn delete_live_recording(conn: &Connection, id: &str) -> Result<Option<String>, DbError> {
+    let mut stmt = conn.prepare("SELECT file_path FROM live_recordings WHERE id = ?1")?;
+    let path: Option<String> = stmt.query_row(params![id], |r| r.get(0)).ok();
+    conn.execute("DELETE FROM live_recordings WHERE id = ?1", params![id])?;
+    Ok(path)
+}
+
+pub fn get_live_record_prefs(conn: &Connection) -> Result<LiveRecordPrefs, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT save_dir, default_quality, default_segment_minutes, safe_ts_remux,
+                min_free_gb, notify_desktop, notify_webhook_url, notify_on_live, notify_on_end
+         FROM live_record_prefs WHERE id = 1",
+    )?;
+    let mut rows = stmt.query_map([], |row| {
+        Ok(LiveRecordPrefs {
+            save_dir: row.get(0)?,
+            default_quality: row.get(1)?,
+            default_segment_minutes: row.get(2)?,
+            safe_ts_remux: row.get::<_, i64>(3)? != 0,
+            min_free_gb: row.get(4)?,
+            notify_desktop: row.get::<_, i64>(5)? != 0,
+            notify_webhook_url: row.get(6)?,
+            notify_on_live: row.get::<_, i64>(7)? != 0,
+            notify_on_end: row.get::<_, i64>(8)? != 0,
+        })
+    })?;
+    match rows.next() {
+        Some(row) => Ok(row?),
+        None => Ok(LiveRecordPrefs::default()),
+    }
+}
+
+pub fn save_live_record_prefs(conn: &Connection, prefs: &LiveRecordPrefs) -> Result<(), DbError> {
+    conn.execute(
+        "INSERT INTO live_record_prefs (
+            id, save_dir, default_quality, default_segment_minutes, safe_ts_remux,
+            min_free_gb, notify_desktop, notify_webhook_url, notify_on_live, notify_on_end
+        ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        ON CONFLICT(id) DO UPDATE SET
+            save_dir = excluded.save_dir,
+            default_quality = excluded.default_quality,
+            default_segment_minutes = excluded.default_segment_minutes,
+            safe_ts_remux = excluded.safe_ts_remux,
+            min_free_gb = excluded.min_free_gb,
+            notify_desktop = excluded.notify_desktop,
+            notify_webhook_url = excluded.notify_webhook_url,
+            notify_on_live = excluded.notify_on_live,
+            notify_on_end = excluded.notify_on_end",
+        params![
+            prefs.save_dir,
+            prefs.default_quality,
+            prefs.default_segment_minutes.max(0),
+            if prefs.safe_ts_remux { 1 } else { 0 },
+            prefs.min_free_gb.max(0),
+            if prefs.notify_desktop { 1 } else { 0 },
+            prefs.notify_webhook_url,
+            if prefs.notify_on_live { 1 } else { 0 },
+            if prefs.notify_on_end { 1 } else { 0 },
+        ],
+    )?;
+    Ok(())
 }
 
 pub fn list_douyin_accounts(conn: &Connection) -> Result<Vec<DouyinAccountRow>, DbError> {

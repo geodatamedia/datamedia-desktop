@@ -122,21 +122,13 @@ export default function DouyinAccounts({ active }: { active: boolean }) {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 12,
-        }}
-      >
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <div className="dm-page-header">
         <div>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>抖音账号管理</h2>
-          <div style={{ fontSize: 12, opacity: 0.65, marginTop: 2 }}>
+          <h1 className="dm-page-title">抖音账号管理</h1>
+          <p className="dm-page-subtitle">
             管理用于直播监控的抖音账号，创建监控时可直接选择对应账号
-          </div>
+          </p>
         </div>
         <Space>
           <Button icon={<ReloadOutlined />} onClick={() => void loadAccounts()} loading={loading}>

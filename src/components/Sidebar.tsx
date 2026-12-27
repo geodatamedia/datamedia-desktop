@@ -37,7 +37,7 @@ const DISCOVER_ITEMS: NavItem[] = [
 
 const DOUYIN_ITEMS: NavItem[] = [
   { key: "live", label: "直播监控", icon: <RadarChartOutlined /> },
-  { key: "douyin-accounts", label: "账号管理", icon: <TeamOutlined /> },
+  { key: "douyin-accounts", label: "抖音账号", icon: <TeamOutlined /> },
 ];
 
 const SHOW_MEDIA_TOOL_MENUS: boolean = false;
@@ -152,7 +152,7 @@ export default function Sidebar({
 
       <nav className="dm-sidebar-nav" aria-label="主导航">
         {renderNavGroup("短剧助手", DISCOVER_ITEMS)}
-        {renderNavGroup("抖音助手", DOUYIN_ITEMS)}
+        {renderNavGroup("直播助手", DOUYIN_ITEMS)}
         {renderNavGroup("内容工具", CONTENT_TOOL_ITEMS)}
         {SHOW_MEDIA_TOOL_MENUS ? renderNavGroup("音视频工具", MEDIA_TOOL_ITEMS) : null}
         {renderNavGroup("传输与系统", MANAGE_ITEMS)}

@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use dm_db::{Database, DouyinAccountRow, DownloadRow, LiveEventRow, Settings, TranscribeTaskRow};
+use dm_db::{
+    Database, DouyinAccountRow, DownloadRow, LiveEventRow, LiveRecordPrefs, LiveRecordingRow,
+    Settings, TranscribeTaskRow,
+};
 use dm_download::DownloadHub;
 use dm_live::{LiveDashboardSnapshot, LiveMonitorHub, LiveRoomSnapshot};
 use dm_net::ProbeInfo;
@@ -350,6 +353,8 @@ pub async fn live_add_rooms(
     account_id: Option<String>,
     record_mode: Option<String>,
     transcribe_mode: Option<String>,
+    record_quality: Option<String>,
+    segment_minutes: Option<i64>,
     auto_start: Option<bool>,
 ) -> Result<Vec<LiveRoomSnapshot>, String> {
     live.add_rooms(
@@ -360,6 +365,8 @@ pub async fn live_add_rooms(
         account_id.unwrap_or_default(),
         record_mode.unwrap_or_else(|| "none".into()),
         transcribe_mode.unwrap_or_else(|| "none".into()),
+        record_quality.unwrap_or_else(|| "origin".into()),
+        segment_minutes.unwrap_or(30),
         auto_start.unwrap_or(true),
     )
     .await
@@ -384,6 +391,8 @@ pub async fn live_update_room_rules(
     account_id: String,
     record_mode: Option<String>,
     transcribe_mode: Option<String>,
+    record_quality: Option<String>,
+    segment_minutes: Option<i64>,
 ) -> Result<Option<LiveRoomSnapshot>, String> {
     live.update_room_rules(
         &id,
@@ -393,9 +402,65 @@ pub async fn live_update_room_rules(
         &account_id,
         record_mode.as_deref().unwrap_or("none"),
         transcribe_mode.as_deref().unwrap_or("none"),
+        record_quality.as_deref().unwrap_or("origin"),
+        segment_minutes.unwrap_or(30),
     )
     .await
     .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn live_toggle_recording(
+    live: State<'_, LiveMonitorHub>,
+    id: String,
+    enable: bool,
+    mode: Option<String>,
+) -> Result<(), String> {
+    live.toggle_room_recording(&id, enable, mode).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn live_list_recordings(
+    db: State<'_, Arc<Database>>,
+    room_key: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<LiveRecordingRow>, String> {
+    db.list_live_recordings(room_key.as_deref(), limit.unwrap_or(300))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn live_delete_recording(
+    db: State<'_, Arc<Database>>,
+    id: String,
+    delete_file: Option<bool>,
+) -> Result<(), String> {
+    let path = db
+        .delete_live_recording(&id)
+        .map_err(|error| error.to_string())?;
+    if delete_file.unwrap_or(false) {
+        if let Some(p) = path {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn live_get_record_prefs(db: State<'_, Arc<Database>>) -> Result<LiveRecordPrefs, String> {
+    db.get_live_record_prefs()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn live_save_record_prefs(
+    db: State<'_, Arc<Database>>,
+    prefs: LiveRecordPrefs,
+) -> Result<LiveRecordPrefs, String> {
+    db.save_live_record_prefs(&prefs)
+        .map_err(|error| error.to_string())?;
+    Ok(prefs)
 }
 
 #[tauri::command]

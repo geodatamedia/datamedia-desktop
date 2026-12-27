@@ -15,7 +15,9 @@ use rusqlite::{Connection, OpenFlags};
 
 pub use download::{DownloadRow, DownloadSource};
 pub use error::DbError;
-pub use live::{DouyinAccountRow, LiveEventRow, LiveRoomRow, NewLiveEvent};
+pub use live::{
+    DouyinAccountRow, LiveEventRow, LiveRecordPrefs, LiveRecordingRow, LiveRoomRow, NewLiveEvent,
+};
 pub use settings::Settings;
 pub use transcribe::TranscribeTaskRow;
 
@@ -174,6 +176,8 @@ impl Database {
         account_id: &str,
         record_mode: &str,
         transcribe_mode: &str,
+        record_quality: &str,
+        segment_minutes: i64,
     ) -> Result<Option<LiveRoomRow>, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
         live::update_live_room_rules(
@@ -185,8 +189,39 @@ impl Database {
             account_id,
             record_mode,
             transcribe_mode,
+            record_quality,
+            segment_minutes,
             now_ms(),
         )
+    }
+
+    pub fn list_live_recordings(
+        &self,
+        room_key: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<LiveRecordingRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::list_live_recordings(&conn, room_key, limit)
+    }
+
+    pub fn upsert_live_recording(&self, rec: &LiveRecordingRow) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::upsert_live_recording(&conn, rec)
+    }
+
+    pub fn delete_live_recording(&self, id: &str) -> Result<Option<String>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::delete_live_recording(&conn, id)
+    }
+
+    pub fn get_live_record_prefs(&self) -> Result<LiveRecordPrefs, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::get_live_record_prefs(&conn)
+    }
+
+    pub fn save_live_record_prefs(&self, prefs: &LiveRecordPrefs) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::save_live_record_prefs(&conn, prefs)
     }
 
     pub fn list_transcribe_tasks(&self) -> Result<Vec<TranscribeTaskRow>, DbError> {

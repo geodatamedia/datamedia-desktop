@@ -411,21 +411,13 @@ export default function TranscribeCenter({ active }: { active: boolean }) {
   );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 12,
-        }}
-      >
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <div className="dm-page-header">
         <div>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>转文本中心</h2>
-          <div style={{ fontSize: 12, opacity: 0.65, marginTop: 2 }}>
+          <h1 className="dm-page-title">转文本中心</h1>
+          <p className="dm-page-subtitle">
             统一管理短剧剧集、直播录制与本地音视频的转写任务，悬浮文案即可快捷预览时间轴
-          </div>
+          </p>
         </div>
         <Space wrap>
           {selectedCompleted.length > 0 ? (

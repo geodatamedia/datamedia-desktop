@@ -1,18 +1,20 @@
 import {
   AlertOutlined,
+  AppstoreOutlined,
   AudioOutlined,
+  ControlOutlined,
   DeleteOutlined,
   DownloadOutlined,
   EyeOutlined,
-  FileTextOutlined,
-  FolderOpenOutlined,
   GiftOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   PlusOutlined,
   SearchOutlined,
   SettingOutlined,
+  StopOutlined,
   TeamOutlined,
+  UnorderedListOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import {
@@ -21,6 +23,7 @@ import {
   Badge,
   Button,
   Checkbox,
+  Collapse,
   Drawer,
   Empty,
   Input,
@@ -45,12 +48,15 @@ import {
   liveExportEventsCsv,
   liveFocusRoom,
   liveGetDashboard,
+  liveGetRecordPrefs,
   liveListEvents,
+  liveListRecordings,
   liveRemoveRoom,
   liveStartAll,
   liveStartRoom,
   liveStopAll,
   liveStopRoom,
+  liveToggleRecording,
   liveUpdateRoomRules,
   onLiveEvent,
   onLiveSnapshot,
@@ -58,27 +64,25 @@ import {
   type DouyinAccount,
   type LiveDashboardSnapshot,
   type LiveEventRow,
+  type LiveRecordPrefs,
+  type LiveRecordingRow,
   type LiveRoomSnapshot,
   type Page,
 } from "../api";
-import { errorText } from "../format";
+import { errorText, formatBytes } from "../format";
 import { transcribeQueue } from "../lib/transcribeQueue";
-
-const STATUS_META: Record<string, { label: string; color: string }> = {
-  live: { label: "直播中", color: "success" },
-  connecting: { label: "连接中", color: "processing" },
-  polling: { label: "等待开播", color: "blue" },
-  offline: { label: "未开播", color: "default" },
-  error: { label: "重连中", color: "warning" },
-  idle: { label: "已停止", color: "default" },
-};
-
-function formatTime(ms: number): string {
-  if (!ms) return "—";
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
+import {
+  ADD_PRESETS,
+  formatLiveDuration,
+  formatTime,
+  PLATFORM_META,
+  QUALITY_META,
+  STATUS_META,
+  type AddPresetKey,
+} from "./live/constants";
+import RecordPrefsDrawer from "./live/RecordPrefsDrawer";
+import RecordingsLibrary from "./live/RecordingsLibrary";
+import RoomCard from "./live/RoomCard";
 
 export default function LiveMonitor({
   active,
@@ -89,26 +93,40 @@ export default function LiveMonitor({
 }) {
   const { message } = AntApp.useApp();
 
+  const [mainTab, setMainTab] = useState<"rooms" | "recordings">("rooms");
+  const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [recordPrefs, setRecordPrefs] = useState<LiveRecordPrefs | null>(null);
+
   const [dashboard, setDashboard] = useState<LiveDashboardSnapshot>({
     rooms: [],
     totalRooms: 0,
     liveRooms: 0,
+    recordingRooms: 0,
     pollingRooms: 0,
     totalChats: 0,
     totalDiamonds: 0,
     totalAlerts: 0,
+    diskFreeBytes: 0,
   });
   const [accounts, setAccounts] = useState<DouyinAccount[]>([]);
+  const [recordings, setRecordings] = useState<LiveRecordingRow[]>([]);
+  const [loadingRecordings, setLoadingRecordings] = useState(false);
+
+  const [platformFilter, setPlatformFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [tagFilter, setTagFilter] = useState<string>("all");
   const [keyword, setKeyword] = useState<string>("");
 
-  // 添加直播间弹窗
+  // 添加直播间弹窗（场景化模板 + 折叠高级设置）
   const [addOpen, setAddOpen] = useState(false);
   const [addText, setAddText] = useState("");
+  const [addPreset, setAddPreset] = useState<AddPresetKey>("record_video");
   const [addAccountId, setAddAccountId] = useState<string>("");
-  const [addRecordMode, setAddRecordMode] = useState<"none" | "video" | "audio">("none");
+  const [addRecordMode, setAddRecordMode] = useState<"none" | "video" | "audio">("video");
   const [addTranscribeMode, setAddTranscribeMode] = useState<"none" | "after_live" | "realtime">("none");
+  const [addQuality, setAddQuality] = useState<"origin" | "hd" | "sd" | "ld">("origin");
+  const [addSegmentMinutes, setAddSegmentMinutes] = useState<number>(30);
   const [addTag, setAddTag] = useState("");
   const [addKeywords, setAddKeywords] = useState("");
   const [addMinDiamond, setAddMinDiamond] = useState<number>(0);
@@ -120,6 +138,8 @@ export default function LiveMonitor({
   const [editAccountId, setEditAccountId] = useState<string>("");
   const [editRecordMode, setEditRecordMode] = useState<"none" | "video" | "audio">("none");
   const [editTranscribeMode, setEditTranscribeMode] = useState<"none" | "after_live" | "realtime">("none");
+  const [editQuality, setEditQuality] = useState<"origin" | "hd" | "sd" | "ld">("origin");
+  const [editSegmentMinutes, setEditSegmentMinutes] = useState<number>(30);
   const [editTag, setEditTag] = useState("");
   const [editKeywords, setEditKeywords] = useState("");
   const [editMinDiamond, setEditMinDiamond] = useState<number>(0);
@@ -137,15 +157,29 @@ export default function LiveMonitor({
   focusedRoomIdRef.current = focusedRoomId;
   eventTabRef.current = eventTab;
 
+  const loadRecordings = useCallback(async () => {
+    if (!isDesktop) return;
+    setLoadingRecordings(true);
+    try {
+      setRecordings(await liveListRecordings({ limit: 400 }));
+    } catch {
+      // ignore
+    } finally {
+      setLoadingRecordings(false);
+    }
+  }, []);
+
   const loadDashboard = useCallback(async () => {
     if (!isDesktop) return;
     try {
-      const [snap, accs] = await Promise.all([
+      const [snap, accs, prefs] = await Promise.all([
         liveGetDashboard(),
         douyinListAccounts().catch(() => [] as DouyinAccount[]),
+        liveGetRecordPrefs().catch(() => null),
       ]);
       setDashboard(snap);
       setAccounts(accs);
+      if (prefs) setRecordPrefs(prefs);
     } catch (e) {
       message.error(errorText(e));
     }
@@ -154,6 +188,7 @@ export default function LiveMonitor({
   useEffect(() => {
     if (!isDesktop) return;
     void loadDashboard();
+    void loadRecordings();
     let unlistenSnap: (() => void) | undefined;
     let unlistenEv: (() => void) | undefined;
     let cancelled = false;
@@ -207,7 +242,7 @@ export default function LiveMonitor({
       unlistenSnap?.();
       unlistenEv?.();
     };
-  }, [loadDashboard, message]);
+  }, [loadDashboard, loadRecordings, message]);
 
   const loadRoomEvents = useCallback(
     async (roomKey: string, tab: string) => {
@@ -241,8 +276,11 @@ export default function LiveMonitor({
   }, [focusedRoomId, eventTab, loadRoomEvents]);
 
   useEffect(() => {
-    if (active) void loadDashboard();
-  }, [active, loadDashboard]);
+    if (active) {
+      void loadDashboard();
+      if (mainTab === "recordings") void loadRecordings();
+    }
+  }, [active, mainTab, loadDashboard, loadRecordings]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -255,26 +293,38 @@ export default function LiveMonitor({
   const filteredRooms = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     return dashboard.rooms.filter((r) => {
-      if (statusFilter !== "all" && r.status !== statusFilter) return false;
+      const plat = r.platform || "douyin";
+      if (platformFilter !== "all" && plat !== platformFilter) return false;
+      if (statusFilter === "recording" && !r.recording) return false;
+      if (statusFilter !== "all" && statusFilter !== "recording" && r.status !== statusFilter) return false;
       if (tagFilter === "__untagged__" && r.tag) return false;
       if (tagFilter !== "all" && tagFilter !== "__untagged__" && r.tag !== tagFilter) return false;
       if (!kw) return true;
-      return [r.anchorName, r.title, r.webRid, r.tag, r.keywords, r.accountName]
+      return [r.anchorName, r.title, r.webRid, r.tag, r.keywords, r.accountName, PLATFORM_META[plat]?.label || plat]
         .join(" ")
         .toLowerCase()
         .includes(kw);
     });
-  }, [dashboard.rooms, statusFilter, tagFilter, keyword]);
+  }, [dashboard.rooms, platformFilter, statusFilter, tagFilter, keyword]);
 
   const focusedRoom = useMemo(
     () => dashboard.rooms.find((r) => r.id === focusedRoomId) || null,
     [dashboard.rooms, focusedRoomId],
   );
 
+  const applyPreset = (key: AddPresetKey) => {
+    setAddPreset(key);
+    const p = ADD_PRESETS.find((x) => x.key === key);
+    if (!p) return;
+    setAddRecordMode(p.recordMode);
+    setAddTranscribeMode(p.transcribeMode);
+    setAddQuality((recordPrefs?.defaultQuality as "origin" | "hd" | "sd" | "ld") || p.quality);
+    setAddSegmentMinutes(recordPrefs?.defaultSegmentMinutes ?? p.segmentMinutes);
+  };
+
   const openAddModal = () => {
     setAddAccountId(accounts[0]?.id || "");
-    setAddRecordMode("none");
-    setAddTranscribeMode("none");
+    applyPreset("record_video");
     setAddOpen(true);
   };
 
@@ -297,6 +347,8 @@ export default function LiveMonitor({
         accountId: addAccountId,
         recordMode: addRecordMode,
         transcribeMode: addTranscribeMode,
+        recordQuality: addQuality,
+        segmentMinutes: addSegmentMinutes,
         autoStart: addAutoStart,
       });
       message.success(`已添加 ${added.length} 个直播间`);
@@ -321,6 +373,12 @@ export default function LiveMonitor({
         ? room.transcribeMode
         : "none",
     );
+    setEditQuality(
+      (["origin", "hd", "sd", "ld"].includes(room.recordQuality)
+        ? room.recordQuality
+        : "origin") as "origin" | "hd" | "sd" | "ld",
+    );
+    setEditSegmentMinutes(room.segmentMinutes ?? 30);
     setEditTag(room.tag);
     setEditKeywords(room.keywords);
     setEditMinDiamond(room.minGiftDiamond);
@@ -338,14 +396,32 @@ export default function LiveMonitor({
         accountId: editAccountId,
         recordMode: editRecordMode,
         transcribeMode: editTranscribeMode,
+        recordQuality: editQuality,
+        segmentMinutes: editSegmentMinutes,
       });
-      message.success("监控设置已保存");
+      message.success("监控与录制设置已保存");
       setEditingRoom(null);
       await loadDashboard();
     } catch (e) {
       message.error(errorText(e));
     } finally {
       setSavingRules(false);
+    }
+  };
+
+  const handleToggleRec = async (room: LiveRoomSnapshot) => {
+    try {
+      if (room.recording) {
+        await liveToggleRecording(room.id, false);
+        message.success(`正在停止录制「${room.anchorName || room.webRid}」，文件将自动封装归档`);
+        setTimeout(() => void loadRecordings(), 2200);
+      } else {
+        const mode = room.recordMode === "audio" ? "audio" : "video";
+        await liveToggleRecording(room.id, true, mode);
+        message.success(`已开启录制「${room.anchorName || room.webRid}」`);
+      }
+    } catch (e) {
+      message.error(errorText(e));
     }
   };
 
@@ -390,59 +466,72 @@ export default function LiveMonitor({
     [accounts],
   );
 
+  const lowDisk =
+    dashboard.diskFreeBytes > 0 &&
+    dashboard.diskFreeBytes < (recordPrefs?.minFreeGb ?? 2) * 1024 * 1024 * 1024;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {/* 头部标题与核心操作 */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 12,
-        }}
-      >
+      <div className="dm-page-header">
         <div>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>抖音直播间监控</h2>
-          <div style={{ fontSize: 12, opacity: 0.65, marginTop: 2 }}>
-            实时追踪直播间弹幕、礼物与在线变化，支持关键词提醒与表格导出
-          </div>
+          <h1 className="dm-page-title">多平台直播监控与录制</h1>
+          <p className="dm-page-subtitle">
+            支持抖音、B站、快手、虎牙、小红书、TikTok 开播自动值守录制、分段封装与一键转文本
+          </p>
         </div>
         <Space wrap>
-          <Button
-            icon={<TeamOutlined />}
-            onClick={() => onNavigate("douyin-accounts")}
-          >
+          <Button icon={<ControlOutlined />} onClick={() => setPrefsOpen(true)}>
+            录制设置
+          </Button>
+          <Button icon={<TeamOutlined />} onClick={() => onNavigate("douyin-accounts")}>
             账号管理{accounts.length > 0 ? ` (${accounts.length})` : ""}
           </Button>
-          <Button
-            icon={<PlayCircleOutlined />}
-            disabled={dashboard.totalRooms === 0}
-            onClick={() => void liveStartAll().then(() => message.success("已启动全部监控"))}
-          >
-            全部启动
-          </Button>
-          <Button
-            icon={<PauseCircleOutlined />}
-            disabled={dashboard.totalRooms === 0}
-            onClick={() => void liveStopAll().then(() => message.success("已停止全部监控"))}
-          >
-            全部停止
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            disabled={dashboard.totalRooms === 0}
-            onClick={() => void handleExport()}
-          >
-            导出记录
-          </Button>
+          {mainTab === "rooms" ? (
+            <>
+              <Button
+                icon={<PlayCircleOutlined />}
+                disabled={dashboard.totalRooms === 0}
+                onClick={() => void liveStartAll().then(() => message.success("已启动全部监控"))}
+              >
+                全部启动
+              </Button>
+              <Button
+                icon={<PauseCircleOutlined />}
+                disabled={dashboard.totalRooms === 0}
+                onClick={() => void liveStopAll().then(() => message.success("已停止全部监控"))}
+              >
+                全部停止
+              </Button>
+              <Button
+                icon={<DownloadOutlined />}
+                disabled={dashboard.totalRooms === 0}
+                onClick={() => void handleExport()}
+              >
+                导出记录
+              </Button>
+            </>
+          ) : null}
           <Button type="primary" icon={<PlusOutlined />} onClick={openAddModal}>
             添加直播间
           </Button>
         </Space>
       </div>
 
-      {/* 未添加抖音账号时的温和引导 */}
+      {/* 磁盘空间预警或未添加抖音账号提示 */}
+      {lowDisk ? (
+        <Alert
+          type="warning"
+          showIcon
+          title={`录制保存磁盘剩余空间仅 ${formatBytes(dashboard.diskFreeBytes)}，已低于保护阈值，请及时清理或更换录制目录`}
+          action={
+            <Button size="small" onClick={() => setPrefsOpen(true)}>
+              更换目录
+            </Button>
+          }
+        />
+      ) : null}
+
       {accounts.length === 0 ? (
         <Alert
           type="info"
@@ -457,388 +546,488 @@ export default function LiveMonitor({
       ) : null}
 
       {/* 统计概览 */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
-          gap: 10,
-        }}
-      >
+      <div className="dm-kpi-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(135px, 1fr))" }}>
         {[
-          { label: "监控房间", value: dashboard.totalRooms },
-          { label: "直播中", value: dashboard.liveRooms, color: "#16a34a" },
-          { label: "等待开播", value: dashboard.pollingRooms, color: "#2563eb" },
-          { label: "累计弹幕", value: dashboard.totalChats },
-          { label: "累计抖币", value: dashboard.totalDiamonds, color: "#d97706" },
-          { label: "提醒消息", value: dashboard.totalAlerts, color: "#dc2626" },
+          { label: "监控房间", value: dashboard.totalRooms.toLocaleString() },
+          { label: "直播中", value: dashboard.liveRooms.toLocaleString(), color: "var(--dm-success)" },
+          { label: "正在录制", value: dashboard.recordingRooms.toLocaleString(), color: "var(--dm-danger)" },
+          { label: "累计弹幕", value: dashboard.totalChats.toLocaleString() },
+          { label: "累计抖币", value: dashboard.totalDiamonds.toLocaleString(), color: "var(--dm-warning)" },
+          {
+            label: "磁盘剩余",
+            value: dashboard.diskFreeBytes > 0 ? formatBytes(dashboard.diskFreeBytes) : "—",
+            color: lowDisk ? "var(--dm-danger)" : undefined,
+          },
         ].map((card) => (
-          <div
-            key={card.label}
-            style={{
-              padding: "12px 14px",
-              borderRadius: 12,
-              border: "1px solid var(--dm-border, rgba(148,163,184,0.2))",
-              background: "var(--dm-surface, rgba(255,255,255,0.03))",
-            }}
-          >
-            <div style={{ fontSize: 12, opacity: 0.65 }}>{card.label}</div>
-            <div
-              className="tabular-nums"
-              style={{
-                fontSize: 22,
-                fontWeight: 700,
-                marginTop: 4,
-                color: card.color,
-              }}
-            >
-              {card.value.toLocaleString()}
-            </div>
+          <div key={card.label} className="dm-kpi-card">
+            <span className="dm-kpi-label">{card.label}</span>
+            <span className="dm-kpi-value tabular-nums" style={{ fontSize: 22, color: card.color }}>
+              {card.value}
+            </span>
           </div>
         ))}
       </div>
 
-      {/* 筛选栏 */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-        <Select
-          value={statusFilter}
-          onChange={setStatusFilter}
-          style={{ width: 130 }}
+      {/* 主视图切换：直播间列表 vs 录制素材库 */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+        <Segmented
+          value={mainTab}
+          onChange={(v) => {
+            const next = v as "rooms" | "recordings";
+            setMainTab(next);
+            if (next === "recordings") void loadRecordings();
+          }}
           options={[
-            { value: "all", label: "全部状态" },
-            { value: "live", label: "直播中" },
-            { value: "polling", label: "等待开播" },
-            { value: "offline", label: "未开播" },
-            { value: "error", label: "重连中" },
-            { value: "idle", label: "已停止" },
+            { value: "rooms", label: `直播间列表 (${dashboard.totalRooms})` },
+            { value: "recordings", label: `录制素材库 (${recordings.length})` },
           ]}
         />
-        <Select
-          value={tagFilter}
-          onChange={setTagFilter}
-          style={{ width: 150 }}
-          options={[
-            { value: "all", label: "全部分组" },
-            { value: "__untagged__", label: "未分组" },
-            ...allTags.map((t) => ({ value: t, label: t })),
-          ]}
-        />
-        <Input
-          prefix={<SearchOutlined />}
-          placeholder="搜索主播昵称、房间号、标题或关键词..."
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
-          allowClear
-          style={{ flex: 1, minWidth: 220 }}
-        />
+
+        {mainTab === "rooms" ? (
+          <Segmented
+            value={viewMode}
+            onChange={(v) => setViewMode(v as "cards" | "table")}
+            options={[
+              { value: "cards", label: "卡片", icon: <AppstoreOutlined /> },
+              { value: "table", label: "列表", icon: <UnorderedListOutlined /> },
+            ]}
+          />
+        ) : null}
       </div>
 
-      {/* 房间监控列表 */}
-      <Table<LiveRoomSnapshot>
-        rowKey="id"
-        size="middle"
-        dataSource={filteredRooms}
-        pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 个直播间` }}
-        locale={{
-          emptyText: (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="还没有监控的直播间，点击右上角「添加直播间」开始"
+      {mainTab === "recordings" ? (
+        <RecordingsLibrary
+          recordings={recordings}
+          loading={loadingRecordings}
+          onReload={() => void loadRecordings()}
+          onNavigate={onNavigate}
+        />
+      ) : (
+        <>
+          {/* 筛选栏 */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+            <Select
+              value={platformFilter}
+              onChange={setPlatformFilter}
+              style={{ width: 125 }}
+              options={[
+                { value: "all", label: "全部平台" },
+                { value: "douyin", label: "抖音" },
+                { value: "bilibili", label: "B站" },
+                { value: "kuaishou", label: "快手" },
+                { value: "huya", label: "虎牙" },
+                { value: "xiaohongshu", label: "小红书" },
+                { value: "tiktok", label: "TikTok" },
+              ]}
             />
-          ),
-        }}
-        columns={[
-          {
-            title: "主播 / 直播间",
-            key: "anchor",
-            width: 280,
-            render: (_, r) => (
-              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                  <span style={{ fontWeight: 600 }}>
-                    {r.anchorName || (r.webRid ? `直播间 ${r.webRid}` : r.sourceUrl)}
-                  </span>
-                  {r.tag ? <Tag color="geekblue">{r.tag}</Tag> : null}
-                  {r.recording ? (
-                    <Tag
-                      color="red"
-                      icon={r.recordMode === "audio" ? <AudioOutlined /> : <VideoCameraOutlined />}
-                    >
-                      {r.recordMode === "audio" ? "录音频中" : "录视频中"}
-                    </Tag>
-                  ) : r.recordMode === "video" ? (
-                    <Tag icon={<VideoCameraOutlined />}>开播录视频</Tag>
-                  ) : r.recordMode === "audio" ? (
-                    <Tag icon={<AudioOutlined />}>开播录音频</Tag>
-                  ) : null}
-                  {r.transcribeMode === "realtime" ? (
-                    <Tag color="purple" icon={<FileTextOutlined />}>
-                      边播边转
-                    </Tag>
-                  ) : r.transcribeMode === "after_live" ? (
-                    <Tag color="cyan" icon={<FileTextOutlined />}>
-                      下播转文本
-                    </Tag>
-                  ) : null}
-                </div>
-                {r.title ? (
-                  <div style={{ fontSize: 12, opacity: 0.75 }} title={r.title}>
-                    {r.title}
-                  </div>
-                ) : null}
-                <div style={{ fontSize: 11, opacity: 0.55 }}>
-                  房间号: {r.webRid || "识别中"}
-                  {r.accountName ? ` · 账号: ${r.accountName}` : ""}
-                  {r.keywords ? ` · 关键词: ${r.keywords}` : ""}
-                </div>
-              </div>
-            ),
-          },
-          {
-            title: "状态",
-            key: "status",
-            width: 105,
-            render: (_, r) => {
-              const meta = STATUS_META[r.status] || { label: r.status, color: "default" };
-              return (
-                <Tooltip title={r.error || undefined}>
-                  <Tag color={meta.color}>{meta.label}</Tag>
-                </Tooltip>
-              );
-            },
-          },
-          {
-            title: "在线人数",
-            dataIndex: "viewerCount",
-            width: 95,
-            render: (v: number) => <span className="tabular-nums">{v.toLocaleString()}</span>,
-          },
-          {
-            title: "弹幕数",
-            dataIndex: "chatCount",
-            width: 90,
-            render: (v: number) => <span className="tabular-nums">{v.toLocaleString()}</span>,
-          },
-          {
-            title: "礼物 / 抖币",
-            key: "gift",
-            width: 130,
-            render: (_, r) => (
-              <div className="tabular-nums" style={{ fontSize: 12 }}>
-                <div>
-                  <GiftOutlined style={{ color: "#d97706", marginRight: 4 }} />
-                  {r.diamondTotal.toLocaleString()} 抖币
-                </div>
-                <div style={{ opacity: 0.55 }}>{r.giftCount.toLocaleString()} 个</div>
-              </div>
-            ),
-          },
-          {
-            title: "提醒",
-            dataIndex: "alertCount",
-            width: 70,
-            render: (v: number) =>
-              v > 0 ? <Badge count={v} overflowCount={999} /> : <span style={{ opacity: 0.4 }}>0</span>,
-          },
-          {
-            title: "操作",
-            key: "actions",
-            width: 220,
-            render: (_, r) => {
-              const running = r.status !== "idle";
-              return (
-                <Space size={4}>
-                  <Button
-                    size="small"
-                    type={running ? "default" : "primary"}
-                    icon={running ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
-                    onClick={() => void (running ? liveStopRoom(r.id) : liveStartRoom(r.id))}
-                  >
-                    {running ? "停止" : "启动"}
-                  </Button>
-                  <Button
-                    size="small"
-                    icon={<EyeOutlined />}
-                    onClick={() => {
-                      setEventTab("all");
-                      setFocusedRoomId(r.id);
-                    }}
-                  >
-                    动态
-                  </Button>
-                  {r.recordPath ? (
-                    <>
-                      <Tooltip title="打开录制文件位置">
-                        <Button
-                          size="small"
-                          icon={<FolderOpenOutlined />}
-                          onClick={() => void revealPath(r.recordPath!)}
-                        />
-                      </Tooltip>
-                      <Tooltip title="将录制文件转文本">
-                        <Button
-                          size="small"
-                          icon={<FileTextOutlined />}
-                          onClick={() => void handleTranscribeRecording(r)}
-                        />
-                      </Tooltip>
-                    </>
-                  ) : null}
-                  <Tooltip title="监控设置">
-                    <Button
-                      size="small"
-                      icon={<SettingOutlined />}
-                      onClick={() => openEditRules(r)}
-                    />
-                  </Tooltip>
-                  <Popconfirm
-                    title="移除该直播间及其历史记录？"
-                    okText="移除"
-                    cancelText="取消"
-                    onConfirm={() =>
-                      void liveRemoveRoom(r.id).then(() => {
-                        if (focusedRoomId === r.id) setFocusedRoomId(null);
-                        void loadDashboard();
-                      })
-                    }
-                  >
-                    <Button size="small" danger icon={<DeleteOutlined />} />
-                  </Popconfirm>
-                </Space>
-              );
-            },
-          },
-        ]}
-      />
+            <Select
+              value={statusFilter}
+              onChange={setStatusFilter}
+              style={{ width: 130 }}
+              options={[
+                { value: "all", label: "全部状态" },
+                { value: "live", label: "直播中" },
+                { value: "recording", label: "正在录制" },
+                { value: "polling", label: "等待开播" },
+                { value: "offline", label: "未开播" },
+                { value: "idle", label: "已停止" },
+              ]}
+            />
+            <Select
+              value={tagFilter}
+              onChange={setTagFilter}
+              style={{ width: 145 }}
+              options={[
+                { value: "all", label: "全部分组" },
+                { value: "__untagged__", label: "未分组" },
+                ...allTags.map((t) => ({ value: t, label: t })),
+              ]}
+            />
+            <Input
+              prefix={<SearchOutlined />}
+              placeholder="搜索主播昵称、房间号、标题或关键词..."
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              allowClear
+              style={{ flex: 1, minWidth: 220 }}
+            />
+          </div>
 
-      {/* 添加直播间弹窗 */}
+          {filteredRooms.length === 0 ? (
+            <div className="dm-card" style={{ padding: "40px 20px" }}>
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="还没有监控的直播间，点击右上角「添加直播间」开始"
+              />
+            </div>
+          ) : viewMode === "cards" ? (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(330px, 1fr))",
+                gap: 14,
+              }}
+            >
+              {filteredRooms.map((r) => (
+                <RoomCard
+                  key={r.id}
+                  room={r}
+                  onStart={(id) => void liveStartRoom(id)}
+                  onStop={(id) => void liveStopRoom(id)}
+                  onToggleRec={(room) => void handleToggleRec(room)}
+                  onFocus={(id) => {
+                    setEventTab("all");
+                    setFocusedRoomId(id);
+                  }}
+                  onRevealRecord={(path) => void revealPath(path)}
+                  onTranscribeRecord={(room) => void handleTranscribeRecording(room)}
+                  onEdit={openEditRules}
+                  onRemove={(id) =>
+                    void liveRemoveRoom(id).then(() => {
+                      if (focusedRoomId === id) setFocusedRoomId(null);
+                      void loadDashboard();
+                    })
+                  }
+                />
+              ))}
+            </div>
+          ) : (
+            <Table<LiveRoomSnapshot>
+              rowKey="id"
+              size="middle"
+              dataSource={filteredRooms}
+              pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 个直播间` }}
+              columns={[
+                {
+                  title: "主播 / 直播间",
+                  key: "anchor",
+                  width: 300,
+                  render: (_, r) => {
+                    const plat = r.platform || "douyin";
+                    const platMeta = PLATFORM_META[plat] || { label: plat, color: "default" };
+                    return (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <Tag color={platMeta.color} style={{ margin: 0, fontWeight: 600 }}>
+                          {platMeta.label}
+                        </Tag>
+                        <span style={{ fontWeight: 600 }}>
+                          {r.anchorName || (r.webRid ? `直播间 ${r.webRid}` : r.sourceUrl)}
+                        </span>
+                        {r.tag ? <Tag color="geekblue" style={{ margin: 0 }}>{r.tag}</Tag> : null}
+                        {r.recording ? (
+                          <Tag color="red" style={{ margin: 0 }} className="tabular-nums">
+                            录制中 {formatLiveDuration(r.recordDurationSec)} · {formatBytes(r.recordBytes)}
+                          </Tag>
+                        ) : r.recordMode !== "none" ? (
+                          <Tag style={{ margin: 0 }}>
+                            {r.recordMode === "audio"
+                              ? "开播录音频"
+                              : `开播录${QUALITY_META[r.recordQuality] || "原画"}`}
+                          </Tag>
+                        ) : null}
+                        {r.transcribeMode === "realtime" ? (
+                          <Tag color="purple" style={{ margin: 0 }}>边播边转</Tag>
+                        ) : r.transcribeMode === "after_live" ? (
+                          <Tag color="cyan" style={{ margin: 0 }}>下播转文本</Tag>
+                        ) : null}
+                      </div>
+                      {r.title ? (
+                        <div style={{ fontSize: 12, opacity: 0.75 }} title={r.title}>
+                          {r.title}
+                        </div>
+                      ) : null}
+                      <div style={{ fontSize: 11, opacity: 0.55 }}>
+                        房间号: {r.webRid || "识别中"}
+                        {r.accountName ? ` · 账号: ${r.accountName}` : ""}
+                      </div>
+                    </div>
+                    );
+                  },
+                },
+                {
+                  title: "状态",
+                  key: "status",
+                  width: 95,
+                  render: (_, r) => {
+                    const meta = STATUS_META[r.status] || { label: r.status, color: "default" };
+                    return (
+                      <Tooltip title={r.error || undefined}>
+                        <Tag color={meta.color}>{meta.label}</Tag>
+                      </Tooltip>
+                    );
+                  },
+                },
+                {
+                  title: "在线",
+                  dataIndex: "viewerCount",
+                  width: 85,
+                  render: (v: number) => <span className="tabular-nums">{v.toLocaleString()}</span>,
+                },
+                {
+                  title: "弹幕 / 抖币",
+                  key: "stats",
+                  width: 135,
+                  render: (_, r) => (
+                    <div className="tabular-nums" style={{ fontSize: 12 }}>
+                      <div>
+                        <GiftOutlined style={{ color: "#d97706", marginRight: 4 }} />
+                        {r.diamondTotal.toLocaleString()} 抖币
+                      </div>
+                      <div style={{ opacity: 0.6 }}>{r.chatCount.toLocaleString()} 条弹幕</div>
+                    </div>
+                  ),
+                },
+                {
+                  title: "提醒",
+                  dataIndex: "alertCount",
+                  width: 65,
+                  render: (v: number) =>
+                    v > 0 ? <Badge count={v} overflowCount={999} /> : <span style={{ opacity: 0.4 }}>0</span>,
+                },
+                {
+                  title: "操作",
+                  key: "actions",
+                  width: 260,
+                  render: (_, r) => {
+                    const running = r.status !== "idle";
+                    const isDouyin = (r.platform || "douyin") === "douyin";
+                    return (
+                      <Space size={4} wrap>
+                        <Button
+                          size="small"
+                          type={running ? "default" : "primary"}
+                          icon={running ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
+                          onClick={() => void (running ? liveStopRoom(r.id) : liveStartRoom(r.id))}
+                        >
+                          {running ? "停止" : "启动"}
+                        </Button>
+                        {r.status === "live" ? (
+                          <Button
+                            size="small"
+                            danger={r.recording}
+                            icon={r.recording ? <StopOutlined /> : <VideoCameraOutlined />}
+                            onClick={() => void handleToggleRec(r)}
+                          >
+                            {r.recording ? "停录" : "开录"}
+                          </Button>
+                        ) : null}
+                        {isDouyin ? (
+                          <Button
+                            size="small"
+                            icon={<EyeOutlined />}
+                            onClick={() => {
+                              setEventTab("all");
+                              setFocusedRoomId(r.id);
+                            }}
+                          >
+                            动态
+                          </Button>
+                        ) : null}
+                        <Tooltip title="房间设置">
+                          <Button size="small" icon={<SettingOutlined />} onClick={() => openEditRules(r)} />
+                        </Tooltip>
+                        <Popconfirm
+                          title="移除该直播间及其历史记录？"
+                          okText="移除"
+                          cancelText="取消"
+                          onConfirm={() =>
+                            void liveRemoveRoom(r.id).then(() => {
+                              if (focusedRoomId === r.id) setFocusedRoomId(null);
+                              void loadDashboard();
+                            })
+                          }
+                        >
+                          <Button size="small" danger icon={<DeleteOutlined />} />
+                        </Popconfirm>
+                      </Space>
+                    );
+                  },
+                },
+              ]}
+            />
+          )}
+        </>
+      )}
+
+      {/* 添加直播间弹窗（场景化模板 + 折叠自定义） */}
       <Modal
-        title="添加抖音直播间"
+        title="添加直播间"
         open={addOpen}
         onCancel={() => setAddOpen(false)}
         onOk={() => void handleBatchAdd()}
-        okText="添加"
+        okText="添加并开始"
         confirmLoading={adding}
-        width={540}
+        width={580}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 8 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 8 }}>
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
-              直播间链接或房间号（每行一个，支持批量粘贴）
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+              <span style={{ fontSize: 12, fontWeight: 600 }}>
+                直播间链接或房间号（每行一个，自动识别平台）
+              </span>
+              <Space size={4} wrap>
+                {Object.entries(PLATFORM_META).map(([k, m]) => (
+                  <Tag key={k} color={m.color} style={{ margin: 0, fontSize: 11 }}>
+                    {m.label}
+                  </Tag>
+                ))}
+              </Space>
             </div>
             <Input.TextArea
               rows={4}
               value={addText}
               onChange={(e) => setAddText(e.target.value)}
-              placeholder={"https://live.douyin.com/123456789\nhttps://v.douyin.com/xxxxxxx/\n987654321"}
+              placeholder={"https://live.douyin.com/123456789\nhttps://live.bilibili.com/21452505\nhttps://live.kuaishou.com/u/主播ID\nhttps://www.huya.com/660000\nhttps://www.tiktok.com/@username/live"}
             />
           </div>
+
           <div>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginBottom: 4,
-              }}
-            >
-              <span style={{ fontSize: 12, fontWeight: 600 }}>使用抖音账号</span>
-              <Button
-                type="link"
-                size="small"
-                style={{ padding: 0, height: "auto", fontSize: 12 }}
-                onClick={() => {
-                  setAddOpen(false);
-                  onNavigate("douyin-accounts");
-                }}
-              >
-                去账号管理添加
-              </Button>
-            </div>
-            <Select
-              value={addAccountId}
-              onChange={setAddAccountId}
-              style={{ width: "100%" }}
-              options={accountOptions}
-            />
-          </div>
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>同步录制（可选，开播自动开录）</div>
-            <Space size={16}>
-              <Checkbox
-                checked={addRecordMode === "video"}
-                onChange={(e) => setAddRecordMode(e.target.checked ? "video" : "none")}
-              >
-                <VideoCameraOutlined style={{ marginRight: 4 }} />
-                录制视频（画面 + 音频）
-              </Checkbox>
-              <Checkbox
-                checked={addRecordMode === "audio"}
-                onChange={(e) => setAddRecordMode(e.target.checked ? "audio" : "none")}
-              >
-                <AudioOutlined style={{ marginRight: 4 }} />
-                仅录音频（省空间，适合转文字）
-              </Checkbox>
-            </Space>
-          </div>
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>语音转文本（可选）</div>
-            <Select
-              value={addTranscribeMode}
-              onChange={(val) => setAddTranscribeMode(val)}
-              style={{ width: "100%" }}
-              options={[
-                { value: "none", label: "不转文本" },
-                { value: "after_live", label: "下播自动转文本（播完后统一生成文稿）" },
-                { value: "realtime", label: "边播边转（每分钟自动分段出字）" },
-              ]}
-            />
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>分组标签（可选）</div>
-              <Input
-                value={addTag}
-                onChange={(e) => setAddTag(e.target.value)}
-                placeholder="如：医生、竞品、12月重点"
-              />
-            </div>
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>大额礼物提醒（抖币）</div>
-              <InputNumber
-                min={0}
-                style={{ width: "100%" }}
-                value={addMinDiamond}
-                onChange={(v) => setAddMinDiamond(Number(v || 0))}
-                placeholder="0 表示不提醒"
-              />
+            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>选择值守场景（一键配置）</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              {ADD_PRESETS.map((p) => {
+                const activePreset = addPreset === p.key;
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    className={`dm-preset-card${activePreset ? " is-active" : ""}`}
+                    onClick={() => applyPreset(p.key)}
+                  >
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>{p.title}</div>
+                    <div style={{ fontSize: 11.5, opacity: 0.68, marginTop: 2 }}>{p.desc}</div>
+                  </button>
+                );
+              })}
             </div>
           </div>
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
-              弹幕关键词提醒（逗号分隔，可选）
-            </div>
-            <Input
-              value={addKeywords}
-              onChange={(e) => setAddKeywords(e.target.value)}
-              placeholder="如：挂号, 预约, 价格, 怎么买"
-            />
-          </div>
+
+          <Collapse
+            size="small"
+            items={[
+              {
+                key: "advanced",
+                label: "自定义详细选项（画质、分段、账号、分组与提醒）",
+                children: (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>使用抖音账号（仅抖音直播间需要）</div>
+                      <Select
+                        value={addAccountId}
+                        onChange={setAddAccountId}
+                        style={{ width: "100%" }}
+                        options={accountOptions}
+                      />
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                      <div>
+                        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>录制模式</div>
+                        <Select
+                          value={addRecordMode}
+                          onChange={setAddRecordMode}
+                          style={{ width: "100%" }}
+                          options={[
+                            { value: "none", label: "不录制" },
+                            { value: "video", label: "录制视频（画面 + 声音）" },
+                            { value: "audio", label: "仅录音频（省空间）" },
+                          ]}
+                        />
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>语音转文本</div>
+                        <Select
+                          value={addTranscribeMode}
+                          onChange={setAddTranscribeMode}
+                          style={{ width: "100%" }}
+                          options={[
+                            { value: "none", label: "不转文本" },
+                            { value: "after_live", label: "下播自动转文本" },
+                            { value: "realtime", label: "边播边转（每分钟出字）" },
+                          ]}
+                        />
+                      </div>
+                    </div>
+                    {addRecordMode === "video" ? (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                        <div>
+                          <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>录制画质</div>
+                          <Select
+                            value={addQuality}
+                            onChange={setAddQuality}
+                            style={{ width: "100%" }}
+                            options={[
+                              { value: "origin", label: "原画（最高清）" },
+                              { value: "hd", label: "高清（均衡）" },
+                              { value: "sd", label: "标清（省空间）" },
+                              { value: "ld", label: "流畅（最省空间）" },
+                            ]}
+                          />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>自动分段时长</div>
+                          <Select
+                            value={addSegmentMinutes}
+                            onChange={setAddSegmentMinutes}
+                            style={{ width: "100%" }}
+                            options={[
+                              { value: 0, label: "不分段" },
+                              { value: 30, label: "每 30 分钟分段" },
+                              { value: 60, label: "每 60 分钟分段" },
+                            ]}
+                          />
+                        </div>
+                      </div>
+                    ) : null}
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                      <div>
+                        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>分组标签</div>
+                        <Input
+                          value={addTag}
+                          onChange={(e) => setAddTag(e.target.value)}
+                          placeholder="如：竞品、医生、重点主播"
+                        />
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>大额礼物提醒（抖币）</div>
+                        <InputNumber
+                          min={0}
+                          style={{ width: "100%" }}
+                          value={addMinDiamond}
+                          onChange={(v) => setAddMinDiamond(Number(v || 0))}
+                          placeholder="0 表示不提醒"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>弹幕关键词提醒（逗号分隔）</div>
+                      <Input
+                        value={addKeywords}
+                        onChange={(e) => setAddKeywords(e.target.value)}
+                        placeholder="如：挂号, 预约, 价格, 怎么买"
+                      />
+                    </div>
+                  </div>
+                ),
+              },
+            ]}
+          />
+
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Switch checked={addAutoStart} onChange={setAddAutoStart} />
-            <span style={{ fontSize: 12 }}>添加后立即开始监控</span>
+            <span style={{ fontSize: 12 }}>添加后立即开始值守</span>
           </div>
         </div>
       </Modal>
 
-      {/* 编辑监控设置弹窗 */}
+      {/* 编辑房间监控与录制设置弹窗 */}
       <Modal
-        title={`监控设置 · ${editingRoom?.anchorName || editingRoom?.webRid || ""}`}
+        title={`房间设置 · ${editingRoom?.anchorName || editingRoom?.webRid || ""}`}
         open={Boolean(editingRoom)}
         onCancel={() => setEditingRoom(null)}
         onOk={() => void handleSaveRules()}
         okText="保存"
         confirmLoading={savingRules}
-        width={460}
+        width={480}
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 8 }}>
           <div>
@@ -851,7 +1040,7 @@ export default function LiveMonitor({
             />
           </div>
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>同步录制（开播自动开录）</div>
+            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>开播自动录制</div>
             <Space size={16}>
               <Checkbox
                 checked={editRecordMode === "video"}
@@ -869,6 +1058,37 @@ export default function LiveMonitor({
               </Checkbox>
             </Space>
           </div>
+          {editRecordMode === "video" ? (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>录制画质</div>
+                <Select
+                  value={editQuality}
+                  onChange={setEditQuality}
+                  style={{ width: "100%" }}
+                  options={[
+                    { value: "origin", label: "原画（最高清）" },
+                    { value: "hd", label: "高清（均衡）" },
+                    { value: "sd", label: "标清（省空间）" },
+                    { value: "ld", label: "流畅（最省空间）" },
+                  ]}
+                />
+              </div>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>自动分段时长</div>
+                <Select
+                  value={editSegmentMinutes}
+                  onChange={setEditSegmentMinutes}
+                  style={{ width: "100%" }}
+                  options={[
+                    { value: 0, label: "不分段" },
+                    { value: 30, label: "每 30 分钟分段" },
+                    { value: 60, label: "每 60 分钟分段" },
+                  ]}
+                />
+              </div>
+            </div>
+          ) : null}
           <div>
             <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>语音转文本</div>
             <Select
@@ -877,30 +1097,40 @@ export default function LiveMonitor({
               style={{ width: "100%" }}
               options={[
                 { value: "none", label: "不转文本" },
-                { value: "after_live", label: "下播自动转文本（播完后统一生成文稿）" },
+                { value: "after_live", label: "下播自动转文本（播完统一生成文稿）" },
                 { value: "realtime", label: "边播边转（每分钟自动分段出字）" },
               ]}
             />
           </div>
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>分组标签</div>
-            <Input value={editTag} onChange={(e) => setEditTag(e.target.value)} />
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>分组标签</div>
+              <Input value={editTag} onChange={(e) => setEditTag(e.target.value)} />
+            </div>
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>大额礼物提醒（抖币）</div>
+              <InputNumber
+                min={0}
+                style={{ width: "100%" }}
+                value={editMinDiamond}
+                onChange={(v) => setEditMinDiamond(Number(v || 0))}
+              />
+            </div>
           </div>
           <div>
             <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>弹幕关键词提醒（逗号分隔）</div>
             <Input value={editKeywords} onChange={(e) => setEditKeywords(e.target.value)} />
           </div>
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>大额礼物提醒（抖币）</div>
-            <InputNumber
-              min={0}
-              style={{ width: "100%" }}
-              value={editMinDiamond}
-              onChange={(v) => setEditMinDiamond(Number(v || 0))}
-            />
-          </div>
         </div>
       </Modal>
+
+      {/* 全局录制与通知设置抽屉 */}
+      <RecordPrefsDrawer
+        open={prefsOpen}
+        diskFreeBytes={dashboard.diskFreeBytes}
+        onClose={() => setPrefsOpen(false)}
+        onSaved={(saved) => setRecordPrefs(saved)}
+      />
 
       {/* 单间互动动态抽屉 */}
       <Drawer

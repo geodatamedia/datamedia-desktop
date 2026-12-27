@@ -1175,10 +1175,11 @@ export async function pollGatewayTask(
   throw new Error("任务处理超时，请稍后重试");
 }
 
-// ─── 抖音直播间多房间监控 ──────────────────────────────────────────────
+// ─── 多平台直播间监控与录制 ──────────────────────────────────────────────
 
 export interface LiveRoomSnapshot {
   id: string;
+  platform: "douyin" | "bilibili" | "kuaishou" | "huya" | "xiaohongshu" | "tiktok" | string;
   webRid: string;
   sourceUrl: string;
   roomId: string;
@@ -1191,8 +1192,12 @@ export interface LiveRoomSnapshot {
   accountName: string;
   recordMode: "none" | "video" | "audio" | string;
   transcribeMode: "none" | "after_live" | "realtime" | string;
+  recordQuality: "origin" | "hd" | "sd" | "ld" | string;
+  segmentMinutes: number;
   recording: boolean;
   recordPath?: string | null;
+  recordDurationSec: number;
+  recordBytes: number;
   status: "idle" | "polling" | "connecting" | "live" | "offline" | "error" | string;
   error?: string | null;
   viewerCount: number;
@@ -1209,10 +1214,39 @@ export interface LiveDashboardSnapshot {
   rooms: LiveRoomSnapshot[];
   totalRooms: number;
   liveRooms: number;
+  recordingRooms: number;
   pollingRooms: number;
   totalChats: number;
   totalDiamonds: number;
   totalAlerts: number;
+  diskFreeBytes: number;
+}
+
+export interface LiveRecordingRow {
+  id: string;
+  roomKey: string;
+  anchorName: string;
+  title: string;
+  filePath: string;
+  recordMode: "video" | "audio" | string;
+  quality: "origin" | "hd" | "sd" | "ld" | string;
+  durationSec: number;
+  fileSize: number;
+  status: string;
+  startedAt: number;
+  endedAt: number;
+}
+
+export interface LiveRecordPrefs {
+  saveDir: string;
+  defaultQuality: "origin" | "hd" | "sd" | "ld" | string;
+  defaultSegmentMinutes: number;
+  safeTsRemux: boolean;
+  minFreeGb: number;
+  notifyDesktop: boolean;
+  notifyWebhookUrl: string;
+  notifyOnLive: boolean;
+  notifyOnEnd: boolean;
 }
 
 export interface LiveEventRow {
@@ -1257,6 +1291,8 @@ export function liveAddRooms(params: {
   accountId?: string;
   recordMode?: "none" | "video" | "audio";
   transcribeMode?: "none" | "after_live" | "realtime";
+  recordQuality?: "origin" | "hd" | "sd" | "ld";
+  segmentMinutes?: number;
   autoStart?: boolean;
 }): Promise<LiveRoomSnapshot[]> {
   return invoke("live_add_rooms", {
@@ -1267,6 +1303,8 @@ export function liveAddRooms(params: {
     accountId: params.accountId ?? "",
     recordMode: params.recordMode ?? "none",
     transcribeMode: params.transcribeMode ?? "none",
+    recordQuality: params.recordQuality ?? "origin",
+    segmentMinutes: params.segmentMinutes ?? 30,
     autoStart: params.autoStart ?? true,
   });
 }
@@ -1283,8 +1321,40 @@ export function liveUpdateRoomRules(params: {
   accountId: string;
   recordMode: "none" | "video" | "audio";
   transcribeMode: "none" | "after_live" | "realtime";
+  recordQuality: "origin" | "hd" | "sd" | "ld";
+  segmentMinutes: number;
 }): Promise<LiveRoomSnapshot | null> {
   return invoke("live_update_room_rules", params);
+}
+
+export function liveToggleRecording(
+  id: string,
+  enable: boolean,
+  mode?: "video" | "audio",
+): Promise<void> {
+  return invoke("live_toggle_recording", { id, enable, mode: mode ?? null });
+}
+
+export function liveListRecordings(params?: {
+  roomKey?: string;
+  limit?: number;
+}): Promise<LiveRecordingRow[]> {
+  return invoke("live_list_recordings", {
+    roomKey: params?.roomKey ?? null,
+    limit: params?.limit ?? 300,
+  });
+}
+
+export function liveDeleteRecording(id: string, deleteFile = false): Promise<void> {
+  return invoke("live_delete_recording", { id, deleteFile });
+}
+
+export function liveGetRecordPrefs(): Promise<LiveRecordPrefs> {
+  return invoke("live_get_record_prefs");
+}
+
+export function liveSaveRecordPrefs(prefs: LiveRecordPrefs): Promise<LiveRecordPrefs> {
+  return invoke("live_save_record_prefs", { prefs });
 }
 
 export function liveStartRoom(id: string): Promise<void> {

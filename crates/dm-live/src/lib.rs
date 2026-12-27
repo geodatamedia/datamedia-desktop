@@ -1,9 +1,11 @@
-//! 抖音直播间多房间并发监控引擎。
+//! 多平台直播间并发监控与自动录制引擎（抖音 / B站 / 快手 / 虎牙 / 小红书 / TikTok）。
 
 pub mod douyin;
 pub mod hub;
+pub mod platforms;
 pub mod proto;
 pub mod recorder;
+pub mod session;
 pub mod ws;
 
 use std::sync::atomic::{AtomicU64, Ordering};
