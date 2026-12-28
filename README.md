@@ -1,20 +1,21 @@
 <div align="center">
 
-<img src="public/logo.svg" alt="DataMedia Logo" width="88" height="88" />
+<img src="public/logo.svg" alt="DataMedia Desktop Logo" width="88" height="88" />
 
 # DataMedia Desktop
 
-**短剧解析、免费批量下载与整剧无损合并桌面客户端**
+**开源跨平台音视频工作台：短剧免费批量下载 · 抖音直播自动录制 · 本地 Whisper 离线语音转文本**
 
-基于 **Tauri v2 + React 19 + Rust** 构建的跨平台短剧与音视频下载工作台（支持 **macOS / Windows / Linux**）。配合 [DataMedia 在线版](https://www.geodatamedia.com) 网关，支持 **TikTok 短剧（Short Drama）、红果短剧、河马剧场、西饭短剧**等平台的热播榜单浏览、剧名搜索（红果 / 河马 / 西饭）、分享链接一键解析、多清晰度选集、**免费全集批量下载**与**本地 FFmpeg 无损合并完整剧集 MP4**。
+基于 **Tauri v2 + React 19 + Rust** 打造的轻量级原生桌面客户端，全面支持 **macOS (Apple Silicon / Intel) · Windows · Linux**。集 **红果短剧 / TikTok 短剧 / 河马 / 西饭批量下载与无损合并**、**抖音直播开播自动值守录制与弹幕监控**、**本地 `whisper.cpp` 免费离线转文字（一键安装）与官方云端转写** 于一体。
 
 [![Release](https://img.shields.io/github/v/release/geodatamedia/datamedia-desktop?label=Release&color=6366F1)](https://github.com/geodatamedia/datamedia-desktop/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-5934C5)](#快速下载)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)](https://v2.tauri.app/)
-[![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Rust Workspace](https://img.shields.io/badge/Rust-Workspace-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Open Core](https://img.shields.io/badge/License-Open--Core%20(AGPLv3%20%2F%20MIT%2FApache--2.0)-7C3AED)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-Native-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Whisper.cpp](https://img.shields.io/badge/Whisper.cpp-Offline%20ASR-2C9D77)](#2-语音转文本本地-whisper-离线--官方云端双引擎)
+[![License](https://img.shields.io/badge/License-AGPLv3%20%2F%20MIT-7C3AED)](LICENSE)
 
-[官网在线版](https://www.geodatamedia.com) · [下载桌面客户端](https://github.com/geodatamedia/datamedia-desktop/releases/latest) · [产品预览](#产品预览) · [核心特性](#核心特性) · [架构与协议](#架构与开源许可) · [本地开发与构建](#本地开发与构建) · [合规声明](#合规与免责声明)
+[官网在线版](https://www.geodatamedia.com) · [下载客户端](https://github.com/geodatamedia/datamedia-desktop/releases/latest) · [核心功能](#核心功能) · [产品预览](#产品预览) · [本地运行](#本地运行) · [开源协议](#开源协议与免责声明)
 
 </div>
 
@@ -22,165 +23,115 @@
 
 ## 快速下载
 
-前往 [GitHub Releases](https://github.com/geodatamedia/datamedia-desktop/releases/latest) 选择对应系统安装包即可开箱使用（支持客户端内自动检查更新）：
+前往 [GitHub Releases](https://github.com/geodatamedia/datamedia-desktop/releases/latest) 下载对应平台安装包，开箱即用，支持应用内自动检查更新：
 
-| 平台 | 安装包 | 说明 |
+| 平台 | 安装包 | 适用设备 |
 | :--- | :--- | :--- |
-| **macOS (Apple Silicon)** | `DataMedia_*_macos-arm64.dmg` | 适用于 M1 / M2 / M3 / M4 芯片 Mac |
-| **macOS (Intel)** | `DataMedia_*_macos-x64.dmg` | 适用于 Intel 芯片 Mac |
-| **Windows (x64)** | `DataMedia_*_windows-x64-setup.exe` | 适用于 Windows 10 / 11 64 位 |
-| **Linux (x64)** | `DataMedia_*_linux-x64.deb` | 适用于 Ubuntu / Debian 64 位 |
+| **macOS (Apple Silicon)** | `DataMedia_*_macos-arm64.dmg` | M1 / M2 / M3 / M4 芯片 Mac（支持 Metal GPU 加速） |
+| **macOS (Intel)** | `DataMedia_*_macos-x64.dmg` | Intel 芯片 Mac |
+| **Windows (x64)** | `DataMedia_*_windows-x64-setup.exe` | Windows 10 / 11 64 位 |
+| **Linux (x64)** | `DataMedia_*_linux-x64.deb` | Ubuntu / Debian 64 位 |
 
-> 网页端（[www.geodatamedia.com](https://www.geodatamedia.com)）支持在线浏览与单集 MP4 下载；桌面端与网页端账号互通（支持手机号、邮箱、Google 登录），提供**免费批量下载、完整剧集无损合并、多线程直连加速与断点续传**。
+> 桌面端与 [DataMedia 网页版](https://www.geodatamedia.com) 账号互通，支持浅色 / 深色双主题切换与系统 / HTTP / SOCKS5 代理配置。
+
+---
+
+## 核心功能
+
+### 1. 抖音直播监控与自动录制（Douyin Live Recorder）
+- **24 小时开播自动值守录制**：批量添加抖音直播间链接或房间号，主播开播自动启动录制，支持**原画 / 高清 / 标清 / 流畅**多画质选择与**仅录音频**模式。
+- **防损坏分段封装**：支持 30 / 60 分钟自动分段与高容错流式录制，断网或异常中断也能保留已录内容，下播自动无损转为通用 MP4，并支持硬盘剩余空间保护。
+- **实时弹幕 / 礼物监控与提醒**：支持绑定抖音账号追踪在线人数、实时弹幕、抖币礼物与关键词提醒，支持飞书 / 企业微信 / 钉钉群机器人 Webhook 开播与下播通知，支持一键导出 CSV 记录。
+- **录制素材库 & 一键转文本**：按主播自动归档录播文件，支持多段录像无损合并，并支持**边播边转**（每分钟自动切片出字）与**下播自动转文本**。
+
+### 2. 语音转文本：本地 Whisper 离线 + 官方云端双引擎
+- **本地 Whisper 离线转录（免费无限时长）**：
+  - 基于原生 **`whisper.cpp`**，**零 Python 依赖**，在「设置 → 转录引擎」内即可**一键安装引擎**并一键下载中文模型（Tiny / Small / Medium / Large-v3-Turbo，内置国内高速镜像 `hf-mirror`）。
+  - 支持 macOS Apple Silicon **Metal GPU 加速**、Windows 原生二进制自动解压与 Linux 自动编译，音频与文稿数据完全不出本机。
+- **DataMedia 官方云端转录（免配置高速识别）**：无需下载模型、不占本机算力，按分钟透明计费，支持个人中心查看实时积分余额与积分流水。
+- **统一转文本工作台**：承接短剧剧集、直播录制与本地音视频（MP4 / MOV / MKV / MP3 / M4A / WAV 等），支持**时间轴悬浮预览、全屏文内关键词高亮搜索、带时间轴复制、批量合并导出 TXT 与 SRT 字幕文件**。
+
+### 3. 短剧解析、免费批量下载与无损合并
+- **多平台短剧支持**：支持 **红果短剧、TikTok 短剧（TikTok Short Drama）、河马剧场、西饭短剧** 的热播榜单浏览、剧名关键词搜索与分享链接 / 口令一键解析。
+- **免费全集批量下载**：自研 Rust 多线程分片下载引擎（支持断点续传、超时重试、本地 AES-CTR 解密），支持多清晰度选集批量入队下载。
+- **本地 FFmpeg 无损合并整剧 MP4**：内置跨平台 FFmpeg / FFprobe，本地零重编码极速拼接多集短剧为完整单文件 MP4，画质零损失。
 
 ---
 
 ## 产品预览
 
-> 全新 **Studio** 工作台视觉设计，支持浅色 / 深色双主题切换，本地 Rust 下载引擎与 FFmpeg 随时待命。
-
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/home.jpg" alt="DataMedia 短剧下载工作台首页" width="100%" />
+      <img src="docs/screenshots/home.jpg" alt="DataMedia 短剧下载与直播录制工作台首页" width="100%" />
       <br />
-      <strong>首页工作台</strong> — 本地引擎状态指示与核心能力快捷入口
+      <strong>工作台首页</strong> — 浅色 / 深色双主题，原生轻量高响应
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/feed.jpg" alt="红果短剧、河马、西饭热播推荐榜单" width="100%" />
+      <img src="docs/screenshots/feed.jpg" alt="红果短剧、TikTok短剧、河马、西饭热播榜单" width="100%" />
       <br />
-      <strong>热播推荐</strong> — 红果短剧、河马、西饭实时榜单、题材筛选与选集批量下载
+      <strong>热播榜单</strong> — 实时榜单浏览、题材筛选与全集批量下载
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/search.jpg" alt="短剧关键词片源搜索" width="100%" />
+      <img src="docs/screenshots/search.jpg" alt="短剧关键词片源搜索与批量下载" width="100%" />
       <br />
-      <strong>片源搜索</strong> — 跨平台剧名关键词与热门标签快速定位目标短剧
+      <strong>片源搜索</strong> — 跨平台剧名关键词检索与快速选集下载
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/link-parse.jpg" alt="红果短剧分享链接解析下载" width="100%" />
+      <img src="docs/screenshots/link-parse.jpg" alt="红果短剧与TikTok短剧分享链接解析下载" width="100%" />
       <br />
-      <strong>链接解析</strong> — 粘贴红果短剧、河马等分享口令、链接或作品 ID 直达全集下载
+      <strong>链接解析</strong> — 粘贴分享链接、口令或作品 ID 直达全集下载
     </td>
   </tr>
 </table>
 
 ---
 
-## 核心特性
+## 技术栈与项目结构
 
-- **TikTok 短剧 / 红果短剧 / 河马 / 西饭一站式解析与批量下载**
-  - 新增支持 **TikTok 短剧（TikTok Short Drama，`https://www.tiktok.com/shortdrama`）**：支持浏览 `Trending` / `New releases` / `Latest` / `All` 实时榜单、题材筛选，以及粘贴 `https://www.tiktok.com/shortdrama/episode/{dramaID}/{ep}` 链接或 `tiktok:{dramaID}` 一键解析全集并下载 MP4（注：TikTok 短剧暂不支持关键词搜索，可通过榜单或链接解析访问）。
-  - 支持红果短剧、河马剧场、西饭短剧分享链接、分享文案与作品 ID 自动识别，支持榜单浏览与关键词搜索。
-  - **批量下载完全免费**：移除客户端侧会员/批量数量限制，选中多集后支持在弹窗内统一选择清晰度，按集循环解析并自动入队下载，清晰度后缀文件自动归入同剧分组便于合并。
-- **本地 FFmpeg 免费无损合并完整剧集**
-  内置跨平台 FFmpeg / FFprobe，在本地完成多集短剧 MP4 文件的零重编码极速拼接，一键合并为完整剧集视频，画质零损失、无需云端排队转码。
-- **Rust 多线程高速直连 + 自动代理回退**
-  自研 `dm-download` 多线程分片下载引擎，优先直连拉取，失败自动回退备用线路与签名代理地址；支持 HTTP Range 断点续传、超时重试与本地 **AES-128-CTR** 流式解密，下载速度更快更稳定。
-- **原生轻量体验与自动更新**
-  基于 **Tauri v2** 与 **Rust** 构建，内存占用低、冷启动快；支持 **浅色 / 深色** 双主题、系统 / 手动 HTTP·SOCKS5 代理、应用内签名热更新，以及手机号 / 邮箱 / Google 账号登录。
-- **开放网关协议与本地 SQLite 持久化**
-  客户端本身不包含站点私有抓取规则，通过标准 HTTP/JSON 协议对接云端或自建网关（详见 [docs/SOURCE_PROTOCOL.md](docs/SOURCE_PROTOCOL.md)）；`dm-db` 负责本地下载队列、断点记录与配置持久化。
+基于 **Tauri v2 + React 19 + TypeScript + Ant Design + Rust Workspace** 构建，冷启动快、内存占用低，任务队列与文稿数据通过本地 SQLite 持久化。
+
+- `src/` — React 19 桌面界面（短剧助手、抖音直播监控、转文本中心、个人中心、系统设置）
+- `src-tauri/` — Tauri v2 桌面壳层、本地 Whisper 引擎管理与离线推理、FFmpeg 音视频处理
+- `crates/dm-download` — Rust 多线程分片下载与断点续传引擎
+- `crates/dm-live` — 抖音直播间状态探测、弹幕推送、自动录制与切片引擎
+- `crates/dm-db` / `crates/dm-net` / `crates/dm-core` — SQLite 持久化、网络代理与公共基础库
 
 ---
 
-## 架构与开源许可
+## 本地运行
 
-本仓库采用 **Open-Core 双轨开源许可**：底层 Rust 核心库采用宽松开源协议便于生态复用，桌面应用壳层采用 **AGPL-3.0-only** 保护衍生作品反馈，同时保留商业授权选项。
-
-| 目录 | 定位与职责 | 许可证 |
-| :--- | :--- | :--- |
-| [`crates/dm-core`](crates/dm-core) | 通用类型定义、错误码与公共接口模型 | [`MIT OR Apache-2.0`](crates/LICENSE-MIT) |
-| [`crates/dm-db`](crates/dm-db) | SQLite 存储引擎与事务化版本迁移 | [`MIT OR Apache-2.0`](crates/LICENSE-MIT) |
-| [`crates/dm-net`](crates/dm-net) | HTTP/SOCKS5 代理与网络请求底层封装 | [`MIT OR Apache-2.0`](crates/LICENSE-MIT) |
-| [`crates/dm-download`](crates/dm-download) | 多线程分片下载、任务队列与本地 AES-CTR 解密器 | [`MIT OR Apache-2.0`](crates/LICENSE-MIT) |
-| [`src/`](src) | React 19 + TypeScript + Ant Design 桌面交互界面 | [`AGPL-3.0-only`](LICENSE) |
-| [`src-tauri/`](src-tauri) | Tauri v2 壳层命令、系统对话框与本地 FFmpeg 合并调用 | [`AGPL-3.0-only`](LICENSE) |
-
-关于底层核心库许可细则请参阅 [crates/LICENSE-MIT](crates/LICENSE-MIT) 与 [crates/LICENSE-APACHE](crates/LICENSE-APACHE)；桌面端壳层完整条款见根目录 [LICENSE](LICENSE)（AGPL-3.0-only）。如需在专有闭源场景下基于桌面端壳层进行商业分发或二次封装，请联系项目维护者获取商业授权。
-
----
-
-## 本地开发与构建
-
-### 1. 环境准备
-
-- **Node.js** `>= 18`（推荐 `20 LTS`）
-- **Rust 工具链**（`stable` + Cargo）
-- **平台构建依赖**：参考 [Tauri v2 Prerequisites](https://v2.tauri.app/start/prerequisites/)（macOS Xcode Command Line Tools、Windows WebView2 / MSVC Build Tools、Linux WebKitGTK）。
-
-### 2. 安装前端依赖
+前置环境：**Node.js >= 18**、**Rust (stable)** 及 [Tauri v2 系统依赖](https://v2.tauri.app/start/prerequisites/)。
 
 ```bash
+# 1. 安装前端依赖
 npm install
+
+# 2. 按当前系统准备 FFmpeg / FFprobe（三选一）
+npm run setup:mac     # macOS
+npm run setup:win     # Windows
+npm run setup:linux   # Linux
+
+# 3. 启动桌面端开发模式
+npm run desktop
 ```
 
-### 3. 准备 FFmpeg / FFprobe Sidecar
-
-桌面端本地音视频探测与合集功能依赖 `extraResources/` 目录下的 FFmpeg / FFprobe 二进制（`darwin/<arch>/`、`linux/<arch>/`、`ffmpeg.exe` / `ffprobe.exe`）。开发环境提供了自动下载与校验脚本（运行 `npm run desktop` 时亦会自动按当前平台初始化）：
-
-- **macOS**：
-  ```bash
-  npm run setup:mac          # 当前架构（Apple Silicon / Intel）
-  # 或指定架构：
-  npm run setup:mac:arm64
-  npm run setup:mac:x64
-  npm run setup:mac:all      # 通用构建同时准备 arm64 与 x64
-  ```
-- **Windows**：
-  ```bash
-  npm run setup:win
-  ```
-- **Linux**：
-  ```bash
-  npm run setup:linux        # 当前架构（x64 / arm64）
-  # 或指定架构：
-  npm run setup:linux:x64
-  npm run setup:linux:arm64
-  ```
-
-### 4. 配置网关地址（可选）
-
-客户端通过后端网关获取榜单、搜索与解析能力，可通过构建时环境变量指定自建服务地址：
-
-- `VITE_API_BASE`：前端构建时写入的接口根地址。未设置时是 `http://127.0.0.1:3030/api`。
-- `DATAMEDIA_DEFAULT_API_BASE`：Rust 编译时写入的默认接口根地址。设置项为空时用它；再没有才回落到 `http://127.0.0.1:3030/api`。
-
-两个变量都要写成带 `/api` 的根，例如 `https://www.geodatamedia.com/api`。客户端自己拼接 `/drama`、`/auth`。
-
-> 运行态下亦可参考 [docs/SOURCE_PROTOCOL.md](docs/SOURCE_PROTOCOL.md) 自行部署兼容协议的网关服务。
-
-### 5. 启动、校验与打包
+常用校验命令：
 
 ```bash
-# 1. 启动 Tauri 桌面开发模式（热重载前端 + Rust）
-npm run desktop
-
-# 2. Rust 编译检查与单元测试
-cargo check --workspace
-cargo test --workspace
-
-# 3. 前端类型检查与静态资源构建
-npm run build
-
-# 4. 打包桌面安装包（按需选择目标平台）
-npm run build:mac
-npm run build:mac:arm64
-npm run build:mac:x64
-npm run build:win
+cargo check --workspace   # Rust 编译检查
+npm run build             # 前端类型检查与构建
 ```
-
-> 发布签名更新或打包示例配置可参考 [src-tauri/tauri.release.example.conf.json](src-tauri/tauri.release.example.conf.json)。
-
-`npm run build:mac` 和 `npm run build:win` 会读 `src-tauri/.updater/private.key` 与 `password.txt`（已忽略，不在仓库里）。没有这两个文件时命令会直接退出。仓库里没有 `build:linux` 脚本。
-
-GitHub Actions（`.github/workflows/release.yml`）在推送 `v*` 标签时自动打包 macOS arm64、macOS x64、Windows（NSIS）和 Linux（DEB）四平台安装包及签名更新包，并自动生成 `latest.json` 与 `SHA256SUMS.txt` 发布到 GitHub Release（客户端将通过 `src-tauri/tauri.updater.conf.json` 配置的 `latest.json` 自动检查更新并弹窗提示原地升级）。正式发布需在仓库 Secrets 中配置 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`；接口地址默认使用 `https://www.geodatamedia.com/api`，可在仓库 Variables 中通过 `DATAMEDIA_API_BASE` 覆盖。
 
 ---
 
-## 合规与免责声明
+## 开源协议与免责声明
 
-- 本项目为通用桌面媒体下载、任务管理与本地封装工具。软件本身不包含任何版权内容、第三方站点采集规则或解锁逻辑，所有片源展示均由外部配置的数据接口提供。
-- 涉及媒体流本地解密的功能模块，仅在调用方主动提供明确访问凭证与合法媒体资源的前提下作为技术能力运行。
-- 请使用者严格遵守所在国家/地区的法律法规及相关服务条款，仅将本工具用于您拥有合法授权或已获版权许可的个人学习、技术研究及授权内容归档用途；任何因违规使用或分发受版权保护内容所产生的法律责任均由使用者自行承担。
+- **开源协议**：底层 Rust 核心库（`crates/*`）采用 `MIT OR Apache-2.0` 许可；桌面应用壳层（`src/`、`src-tauri/`）采用 [`AGPL-3.0-only`](LICENSE) 许可。商业闭源分发请联系维护者获取授权。
+- **合规声明**：本项目为通用本地音视频下载、直播录制与语音转文本工具，不包含任何版权内容或受限站点破解逻辑。请遵守所在国家/地区的法律法规及平台服务条款，仅将本工具用于个人学习、技术研究及已获合法授权的内容归档。
+
+---
+
+<sub>Keywords: DataMedia, 短剧下载, 红果短剧下载, TikTok 短剧下载, 河马短剧, 西饭短剧, 短剧批量下载, FFmpeg 无损合并, 抖音直播录制, 抖音直播监控, 开播自动录制, 直播弹幕监控, 直播转文字, 语音转文本, 本地 Whisper, whisper.cpp, 离线语音转文字, 视频转字幕 SRT, Tauri v2, Rust Desktop App</sub>
