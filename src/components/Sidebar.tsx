@@ -5,11 +5,13 @@ import {
   LinkOutlined,
   LogoutOutlined,
   MoonOutlined,
+  RadarChartOutlined,
   ScissorOutlined,
   SearchOutlined,
   SettingOutlined,
   SunOutlined,
   SwapOutlined,
+  TeamOutlined,
   UserOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
@@ -33,6 +35,11 @@ const DISCOVER_ITEMS: NavItem[] = [
   { key: "search", label: "片源搜索", icon: <SearchOutlined /> },
 ];
 
+const DOUYIN_ITEMS: NavItem[] = [
+  { key: "live", label: "直播监控", icon: <RadarChartOutlined /> },
+  { key: "douyin-accounts", label: "抖音账号", icon: <TeamOutlined /> },
+];
+
 const SHOW_MEDIA_TOOL_MENUS: boolean = false;
 
 const MEDIA_TOOL_ITEMS: NavItem[] = [
@@ -41,8 +48,13 @@ const MEDIA_TOOL_ITEMS: NavItem[] = [
   { key: "media-local", label: "本地转音频 / GIF", icon: <ScissorOutlined /> },
 ];
 
+const CONTENT_TOOL_ITEMS: NavItem[] = [
+  { key: "transcribe", label: "转文本", icon: <FileTextOutlined /> },
+];
+
 const MANAGE_ITEMS: NavItem[] = [
   { key: "list", label: "下载列表", icon: <DownloadOutlined /> },
+  { key: "profile", label: "个人中心", icon: <UserOutlined /> },
   { key: "settings", label: "设置", icon: <SettingOutlined /> },
 ];
 
@@ -82,6 +94,7 @@ export default function Sidebar({
   onNavigate,
   onToggleTheme,
   onOpenLogin,
+  onOpenCreditHistory,
   onLogout,
 }: {
   page: Page;
@@ -95,6 +108,7 @@ export default function Sidebar({
   onNavigate: (next: Page) => void;
   onToggleTheme: () => void;
   onOpenLogin: () => void;
+  onOpenCreditHistory: () => void;
   onLogout: () => void;
 }) {
   function renderNavGroup(title: string, groupItems: NavItem[]) {
@@ -141,6 +155,8 @@ export default function Sidebar({
 
       <nav className="dm-sidebar-nav" aria-label="主导航">
         {renderNavGroup("短剧助手", DISCOVER_ITEMS)}
+        {renderNavGroup("直播助手", DOUYIN_ITEMS)}
+        {renderNavGroup("内容工具", CONTENT_TOOL_ITEMS)}
         {SHOW_MEDIA_TOOL_MENUS ? renderNavGroup("音视频工具", MEDIA_TOOL_ITEMS) : null}
         {renderNavGroup("传输与系统", MANAGE_ITEMS)}
       </nav>
@@ -163,6 +179,32 @@ export default function Sidebar({
             trigger={["click"]}
             menu={{
               items: [
+                ...(typeof profile?.credits === "number"
+                  ? [
+                      {
+                        key: "credits",
+                        disabled: true,
+                        label: (
+                          <span className="tabular-nums" style={{ fontSize: 12, color: "var(--dm-text-secondary)" }}>
+                            可用积分：<strong style={{ color: "var(--dm-text)" }}>{profile.credits.toLocaleString("zh-CN")}</strong>
+                          </span>
+                        ),
+                      },
+                      { type: "divider" as const },
+                    ]
+                  : []),
+                {
+                  key: "profile",
+                  icon: <UserOutlined />,
+                  label: "个人中心",
+                  onClick: () => onNavigate("profile"),
+                },
+                {
+                  key: "credit-history",
+                  icon: <FileTextOutlined />,
+                  label: "积分流水",
+                  onClick: onOpenCreditHistory,
+                },
                 {
                   key: "switch",
                   icon: <SwapOutlined />,

@@ -4,6 +4,7 @@ import {
   CloudDownloadOutlined,
   DeleteOutlined,
   ExclamationCircleOutlined,
+  FileTextOutlined,
   FolderOpenOutlined,
   PauseCircleOutlined,
   PauseOutlined,
@@ -105,6 +106,7 @@ export function DownloadRowActions({
   onResume,
   onReveal,
   onRemove,
+  onTranscribe,
 }: {
   row: DownloadRow;
   deleteFile: boolean;
@@ -112,6 +114,7 @@ export function DownloadRowActions({
   onResume: (id: string) => void;
   onReveal: (dest: string) => void;
   onRemove: (id: string) => void;
+  onTranscribe?: (row: DownloadRow) => void;
 }) {
   return (
     <Space size={4} style={{ flexShrink: 0 }}>
@@ -123,6 +126,11 @@ export function DownloadRowActions({
       {row.status === "paused" || row.status === "failed" ? (
         <Button size="small" type="primary" ghost icon={<CaretRightOutlined />} onClick={() => onResume(row.id)}>
           继续
+        </Button>
+      ) : null}
+      {row.status === "completed" && onTranscribe ? (
+        <Button size="small" icon={<FileTextOutlined />} onClick={() => onTranscribe(row)}>
+          转文本
         </Button>
       ) : null}
       <Button size="small" icon={<FolderOpenOutlined />} onClick={() => onReveal(row.dest)}>

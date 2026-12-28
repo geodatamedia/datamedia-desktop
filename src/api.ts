@@ -5,10 +5,14 @@ export type Page =
   | "link"
   | "feed"
   | "search"
+  | "live"
+  | "douyin-accounts"
+  | "transcribe"
   | "media-parse"
   | "media-transcribe"
   | "media-local"
   | "list"
+  | "profile"
   | "settings";
 
 export interface Settings {
@@ -103,6 +107,7 @@ export interface UserProfile {
     level: number;
     expires_at?: string;
   };
+  credits?: number;
 }
 
 export class AuthRequiredError extends Error {
@@ -907,6 +912,7 @@ export async function fetchMe(): Promise<UserProfile> {
           role?: string;
           membership_plan_code?: string;
           membership_expires_at?: string;
+          credits?: number;
         };
       }
     | {
@@ -916,11 +922,13 @@ export async function fetchMe(): Promise<UserProfile> {
         role?: string;
         membership_plan_code?: string;
         membership_expires_at?: string;
+        credits?: number;
       }
   >("/auth/me", {}, true);
   const raw = "user" in meRes && meRes.user ? meRes.user : (meRes as UserProfile["user"] & {
     membership_plan_code?: string;
     membership_expires_at?: string;
+    credits?: number;
   });
   const planCode = (raw.membership_plan_code || "").trim();
   const isVip = Boolean(planCode && planCode.toLowerCase() !== "free");
@@ -937,6 +945,87 @@ export async function fetchMe(): Promise<UserProfile> {
       level: isVip ? 1 : 0,
       expires_at: raw.membership_expires_at || undefined,
     },
+    credits: typeof raw.credits === "number" ? raw.credits : undefined,
+  };
+}
+
+/** 查询云端语音转文本单价（积分/分钟），接口不可用时回落默认值 1 */
+export async function fetchTranscribeCreditRate(): Promise<number> {
+  try {
+    const rules = await apiSend<Array<{ type_key: string; credit_amount: number }>>(
+      "/auth/credit/rules",
+      {},
+      false,
+    );
+    if (Array.isArray(rules)) {
+      const found = rules.find((r) => r.type_key === "video_transcript_deduct");
+      if (found && Number.isFinite(Number(found.credit_amount))) {
+        return Math.max(0, Number(found.credit_amount));
+      }
+    }
+  } catch {
+    // ignore and use fallback
+  }
+  return 1;
+}
+
+export interface CreditTypeOption {
+  value: string;
+  label: string;
+}
+
+export interface CreditRecordItem {
+  id: number;
+  change_before: number;
+  change_after: number;
+  change_credit: number;
+  change_type: string;
+  change_reason: string;
+  source: string;
+  created_at: string;
+}
+
+export interface CreditRecordPage {
+  list: CreditRecordItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export async function fetchCreditTypes(): Promise<CreditTypeOption[]> {
+  try {
+    const list = await apiSend<CreditTypeOption[]>("/auth/credit/types", {}, false);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchCreditRecords(params: {
+  page?: number;
+  pageSize?: number;
+  changeType?: string;
+}): Promise<CreditRecordPage> {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 20;
+  const data = await apiSend<CreditRecordPage>(
+    "/auth/credit/record",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        page,
+        pageSize,
+        changeType: params.changeType ?? "",
+      }),
+    },
+    true,
+  );
+  return {
+    list: Array.isArray(data?.list) ? data.list : [],
+    total: Number(data?.total ?? 0),
+    page: Number(data?.page ?? page),
+    pageSize: Number(data?.pageSize ?? pageSize),
   };
 }
 
@@ -1170,4 +1259,495 @@ export async function pollGatewayTask(
     });
   }
   throw new Error("任务处理超时，请稍后重试");
+}
+
+// ─── 多平台直播间监控与录制 ──────────────────────────────────────────────
+
+export interface LiveRoomSnapshot {
+  id: string;
+  platform: "douyin" | "bilibili" | "kuaishou" | "huya" | "xiaohongshu" | "tiktok" | string;
+  webRid: string;
+  sourceUrl: string;
+  roomId: string;
+  anchorName: string;
+  title: string;
+  tag: string;
+  keywords: string;
+  minGiftDiamond: number;
+  accountId: string;
+  accountName: string;
+  recordMode: "none" | "video" | "audio" | string;
+  transcribeMode: "none" | "after_live" | "realtime" | string;
+  recordQuality: "origin" | "hd" | "sd" | "ld" | string;
+  segmentMinutes: number;
+  recording: boolean;
+  recordPath?: string | null;
+  recordDurationSec: number;
+  recordBytes: number;
+  status: "idle" | "polling" | "connecting" | "live" | "offline" | "error" | string;
+  error?: string | null;
+  viewerCount: number;
+  chatCount: number;
+  giftCount: number;
+  diamondTotal: number;
+  likeTotal: number;
+  alertCount: number;
+  lastEventAt: number;
+  createdAt: number;
+}
+
+export interface LiveDashboardSnapshot {
+  rooms: LiveRoomSnapshot[];
+  totalRooms: number;
+  liveRooms: number;
+  recordingRooms: number;
+  pollingRooms: number;
+  totalChats: number;
+  totalDiamonds: number;
+  totalAlerts: number;
+  diskFreeBytes: number;
+}
+
+export interface LiveRecordingRow {
+  id: string;
+  roomKey: string;
+  anchorName: string;
+  title: string;
+  filePath: string;
+  recordMode: "video" | "audio" | string;
+  quality: "origin" | "hd" | "sd" | "ld" | string;
+  durationSec: number;
+  fileSize: number;
+  status: string;
+  startedAt: number;
+  endedAt: number;
+}
+
+export interface LiveRecordPrefs {
+  saveDir: string;
+  defaultQuality: "origin" | "hd" | "sd" | "ld" | string;
+  defaultSegmentMinutes: number;
+  safeTsRemux: boolean;
+  minFreeGb: number;
+  notifyDesktop: boolean;
+  notifyWebhookUrl: string;
+  notifyOnLive: boolean;
+  notifyOnEnd: boolean;
+}
+
+export interface LiveEventRow {
+  id: number;
+  roomKey: string;
+  eventType: "chat" | "gift" | "social" | "member" | "like" | string;
+  userId: string;
+  userName: string;
+  content: string;
+  giftId: string;
+  giftName: string;
+  giftCount: number;
+  diamondCount: number;
+  isAlert: boolean;
+  createdAt: number;
+}
+
+export interface LiveEventPush {
+  roomKey: string;
+  anchorName: string;
+  eventType: string;
+  userId: string;
+  userName: string;
+  content: string;
+  giftId: string;
+  giftName: string;
+  giftCount: number;
+  diamondCount: number;
+  isAlert: boolean;
+  createdAt: number;
+}
+
+export function liveGetDashboard(): Promise<LiveDashboardSnapshot> {
+  return invoke("live_get_dashboard");
+}
+
+export function liveAddRooms(params: {
+  inputs: string[];
+  tag?: string;
+  keywords?: string;
+  minGiftDiamond?: number;
+  accountId?: string;
+  recordMode?: "none" | "video" | "audio";
+  transcribeMode?: "none" | "after_live" | "realtime";
+  recordQuality?: "origin" | "hd" | "sd" | "ld";
+  segmentMinutes?: number;
+  autoStart?: boolean;
+}): Promise<LiveRoomSnapshot[]> {
+  return invoke("live_add_rooms", {
+    inputs: params.inputs,
+    tag: params.tag ?? "",
+    keywords: params.keywords ?? "",
+    minGiftDiamond: params.minGiftDiamond ?? 0,
+    accountId: params.accountId ?? "",
+    recordMode: params.recordMode ?? "none",
+    transcribeMode: params.transcribeMode ?? "none",
+    recordQuality: params.recordQuality ?? "origin",
+    segmentMinutes: params.segmentMinutes ?? 30,
+    autoStart: params.autoStart ?? true,
+  });
+}
+
+export function liveRemoveRoom(id: string): Promise<void> {
+  return invoke("live_remove_room", { id });
+}
+
+export function liveUpdateRoomRules(params: {
+  id: string;
+  tag: string;
+  keywords: string;
+  minGiftDiamond: number;
+  accountId: string;
+  recordMode: "none" | "video" | "audio";
+  transcribeMode: "none" | "after_live" | "realtime";
+  recordQuality: "origin" | "hd" | "sd" | "ld";
+  segmentMinutes: number;
+}): Promise<LiveRoomSnapshot | null> {
+  return invoke("live_update_room_rules", params);
+}
+
+export function liveToggleRecording(
+  id: string,
+  enable: boolean,
+  mode?: "video" | "audio",
+): Promise<void> {
+  return invoke("live_toggle_recording", { id, enable, mode: mode ?? null });
+}
+
+export function liveListRecordings(params?: {
+  roomKey?: string;
+  limit?: number;
+}): Promise<LiveRecordingRow[]> {
+  return invoke("live_list_recordings", {
+    roomKey: params?.roomKey ?? null,
+    limit: params?.limit ?? 300,
+  });
+}
+
+export function liveDeleteRecording(id: string, deleteFile = false): Promise<void> {
+  return invoke("live_delete_recording", { id, deleteFile });
+}
+
+export function liveGetRecordPrefs(): Promise<LiveRecordPrefs> {
+  return invoke("live_get_record_prefs");
+}
+
+export function liveSaveRecordPrefs(prefs: LiveRecordPrefs): Promise<LiveRecordPrefs> {
+  return invoke("live_save_record_prefs", { prefs });
+}
+
+export function liveStartRoom(id: string): Promise<void> {
+  return invoke("live_start_room", { id });
+}
+
+export function liveStopRoom(id: string): Promise<void> {
+  return invoke("live_stop_room", { id });
+}
+
+export function liveStartAll(): Promise<void> {
+  return invoke("live_start_all");
+}
+
+export function liveStopAll(): Promise<void> {
+  return invoke("live_stop_all");
+}
+
+export function liveFocusRoom(id: string | null): Promise<void> {
+  return invoke("live_focus_room", { id });
+}
+
+export function liveListEvents(params?: {
+  roomKey?: string;
+  eventType?: string;
+  alertsOnly?: boolean;
+  limit?: number;
+}): Promise<LiveEventRow[]> {
+  return invoke("live_list_events", {
+    roomKey: params?.roomKey ?? null,
+    eventType: params?.eventType ?? null,
+    alertsOnly: params?.alertsOnly ?? false,
+    limit: params?.limit ?? 200,
+  });
+}
+
+export function liveClearEvents(roomKey?: string): Promise<number> {
+  return invoke("live_clear_events", { roomKey: roomKey ?? null });
+}
+
+export function liveExportEventsCsv(params?: {
+  roomKey?: string;
+  eventType?: string;
+  alertsOnly?: boolean;
+}): Promise<string | null> {
+  return invoke("live_export_events_csv", {
+    roomKey: params?.roomKey ?? null,
+    eventType: params?.eventType ?? null,
+    alertsOnly: params?.alertsOnly ?? false,
+  });
+}
+
+export function onLiveSnapshot(
+  handler: (snapshot: LiveDashboardSnapshot) => void,
+): Promise<UnlistenFn> {
+  return listen<LiveDashboardSnapshot>("live://snapshot", (event) => handler(event.payload));
+}
+
+export function onLiveEvent(
+  handler: (event: LiveEventPush) => void,
+): Promise<UnlistenFn> {
+  return listen<LiveEventPush>("live://event", (event) => handler(event.payload));
+}
+
+export interface DouyinLoginStatus {
+  loggedIn: boolean;
+  hasTtwid: boolean;
+  cookieCount: number;
+}
+
+export function liveOpenDouyinLogin(): Promise<void> {
+  return invoke("live_open_douyin_login");
+}
+
+export function liveSyncDouyinLogin(hideWindow = true): Promise<DouyinLoginStatus> {
+  return invoke("live_sync_douyin_login", { hideWindow });
+}
+
+export function liveGetDouyinLoginStatus(): Promise<DouyinLoginStatus> {
+  return invoke("live_get_douyin_login_status");
+}
+
+export interface DouyinAccount {
+  id: string;
+  nickname: string;
+  status: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export function douyinListAccounts(): Promise<DouyinAccount[]> {
+  return invoke("douyin_list_accounts");
+}
+
+export function douyinSaveAccount(params?: {
+  accountId?: string;
+  nickname?: string;
+}): Promise<DouyinAccount> {
+  return invoke("douyin_save_account", {
+    accountId: params?.accountId ?? null,
+    nickname: params?.nickname ?? "",
+  });
+}
+
+export function douyinRenameAccount(id: string, nickname: string): Promise<DouyinAccount | null> {
+  return invoke("douyin_rename_account", { id, nickname });
+}
+
+export function douyinDeleteAccount(id: string): Promise<void> {
+  return invoke("douyin_delete_account", { id });
+}
+
+// ─── 本地转文本队列（短剧 / 直播 / 本地文件） ────────────────────────────
+
+export interface LiveRecordReady {
+  roomKey: string;
+  anchorName: string;
+  title: string;
+  filePath: string;
+  mode: "after_live" | "realtime" | string;
+}
+
+export function onLiveRecordReady(
+  handler: (payload: LiveRecordReady) => void,
+): Promise<UnlistenFn> {
+  return listen<LiveRecordReady>("live://record-ready", (event) => handler(event.payload));
+}
+
+export interface TranscribeTaskRow {
+  id: string;
+  sourceType: "drama" | "live" | "local" | string;
+  sourceRef: string;
+  title: string;
+  filePath: string;
+  durationSec: number;
+  status: "queued" | "preparing" | "uploading" | "transcribing" | "completed" | "failed" | string;
+  percent: number;
+  transcript: string;
+  segmentsJson: string;
+  error?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EnqueueTranscribeItem {
+  sourceType: "drama" | "live" | "local";
+  sourceRef?: string;
+  title: string;
+  filePath: string;
+}
+
+export function transcribeListTasks(): Promise<TranscribeTaskRow[]> {
+  return invoke("transcribe_list_tasks");
+}
+
+export function transcribeEnqueueTasks(items: EnqueueTranscribeItem[]): Promise<TranscribeTaskRow[]> {
+  return invoke("transcribe_enqueue_tasks", { items });
+}
+
+export function transcribeUpdateTask(params: {
+  id: string;
+  status: string;
+  percent: number;
+  durationSec?: number | null;
+  transcript?: string | null;
+  segmentsJson?: string | null;
+  error?: string | null;
+}): Promise<TranscribeTaskRow | null> {
+  return invoke("transcribe_update_task", {
+    id: params.id,
+    status: params.status,
+    percent: params.percent,
+    durationSec: params.durationSec ?? null,
+    transcript: params.transcript ?? null,
+    segmentsJson: params.segmentsJson ?? null,
+    error: params.error ?? null,
+  });
+}
+
+export function transcribeRemoveTask(id: string): Promise<void> {
+  return invoke("transcribe_remove_task", { id });
+}
+
+export function transcribeClearCompleted(): Promise<number> {
+  return invoke("transcribe_clear_completed");
+}
+
+export function transcribeExportText(
+  defaultName: string,
+  content: string,
+  ext: "txt" | "srt" = "txt",
+): Promise<string | null> {
+  return invoke("transcribe_export_text", { defaultName, content, ext });
+}
+
+// ─── 本地 Whisper 引擎与离线转文本 ──────────────────────────────────────
+
+export type TranscribeProvider = "cloud" | "local";
+
+export interface WhisperConfig {
+  provider: TranscribeProvider;
+  activeModel: string;
+  language: "zh" | "auto" | "en" | string;
+  mirror: "hf-mirror" | "huggingface" | string;
+  customBinaryPath: string;
+}
+
+export interface WhisperModelInfo {
+  id: string;
+  name: string;
+  filename: string;
+  sizeLabel: string;
+  sizeBytes: number;
+  desc: string;
+  recommended: boolean;
+  installed: boolean;
+  fileSize: number;
+  filePath: string;
+}
+
+export interface WhisperStatus {
+  config: WhisperConfig;
+  engineInstalled: boolean;
+  enginePath: string;
+  engineSource: string;
+  platform: string;
+  hardwareHint: string;
+  hasHomebrew: boolean;
+  modelsDir: string;
+  models: WhisperModelInfo[];
+  ready: boolean;
+}
+
+export interface WhisperDownloadProgress {
+  target: string;
+  status: "downloading" | "extracting" | "installing" | "completed" | "cancelled" | "failed" | string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  message: string;
+}
+
+export interface WhisperTranscribeProgress {
+  taskId: string;
+  percent: number;
+}
+
+export interface LocalTranscribeResult {
+  text: string;
+  segmentsJson: string;
+  durationSec: number;
+}
+
+export function whisperGetStatus(): Promise<WhisperStatus> {
+  return invoke("whisper_get_status");
+}
+
+export function whisperSaveConfig(config: WhisperConfig): Promise<WhisperStatus> {
+  return invoke("whisper_save_config", { config });
+}
+
+export function whisperInstallEngine(): Promise<WhisperStatus> {
+  return invoke("whisper_install_engine");
+}
+
+export function whisperDownloadModel(
+  modelId: string,
+  mirror?: string,
+): Promise<WhisperStatus> {
+  return invoke("whisper_download_model", { modelId, mirror: mirror ?? null });
+}
+
+export function whisperCancelDownload(target: string): Promise<boolean> {
+  return invoke("whisper_cancel_download", { target });
+}
+
+export function whisperDeleteModel(filename: string): Promise<WhisperStatus> {
+  return invoke("whisper_delete_model", { filename });
+}
+
+export function whisperPickBinary(): Promise<WhisperStatus | null> {
+  return invoke("whisper_pick_binary");
+}
+
+export function whisperImportModel(): Promise<WhisperStatus | null> {
+  return invoke("whisper_import_model");
+}
+
+export function transcribeLocalWhisper(
+  taskId: string,
+  inputPath: string,
+): Promise<LocalTranscribeResult> {
+  return invoke("transcribe_local_whisper", { taskId, inputPath });
+}
+
+export function onWhisperDownloadProgress(
+  handler: (payload: WhisperDownloadProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<WhisperDownloadProgress>("whisper://download-progress", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onWhisperTranscribeProgress(
+  handler: (payload: WhisperTranscribeProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<WhisperTranscribeProgress>("whisper://transcribe-progress", (event) =>
+    handler(event.payload),
+  );
 }

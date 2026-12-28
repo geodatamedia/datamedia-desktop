@@ -107,6 +107,198 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
+html,
+body {
+  overflow: hidden !important;
+  width: 100% !important;
+  overscroll-behavior: none;
+}
+
+/* Prevent macOS WKWebView backdrop-filter flicker when Modal/Drawer masks open */
+.ant-modal-mask,
+.ant-drawer-mask {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* ==========================================================================
+   Liquid-Glass Tabs / Segmented / Cards / Tables (aligned with web UI)
+   ========================================================================== */
+
+/* Segmented → Rounded-full glass pill track & floating active lens */
+.ant-segmented {
+  padding: 4px !important;
+  border-radius: 999px !important;
+  background: rgba(89, 52, 197, 0.06) !important;
+  border: 1px solid rgba(89, 52, 197, 0.11);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+[data-theme="dark"] .ant-segmented {
+  background: rgba(11, 18, 36, 0.65) !important;
+  border-color: rgba(135, 146, 255, 0.16);
+}
+
+.ant-segmented .ant-segmented-group {
+  gap: 2px;
+}
+
+.ant-segmented .ant-segmented-item {
+  border-radius: 999px !important;
+  color: var(--dm-text-secondary);
+  font-weight: 500;
+  transition: color 0.18s ease, background-color 0.18s ease !important;
+}
+
+.ant-segmented .ant-segmented-item-label {
+  min-height: 30px;
+  line-height: 30px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.ant-segmented .ant-segmented-item:hover:not(.ant-segmented-item-selected):not(.ant-segmented-item-disabled) {
+  color: var(--dm-text);
+  background: rgba(255, 255, 255, 0.6);
+}
+
+[data-theme="dark"] .ant-segmented .ant-segmented-item:hover:not(.ant-segmented-item-selected):not(.ant-segmented-item-disabled) {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ant-segmented .ant-segmented-item-selected,
+.ant-segmented .ant-segmented-thumb {
+  border-radius: 999px !important;
+  background: #ffffff !important;
+  color: var(--dm-accent) !important;
+  font-weight: 600;
+  box-shadow: 0 3px 10px rgba(89, 52, 197, 0.14), 0 1px 2px rgba(46, 42, 66, 0.06) !important;
+}
+
+[data-theme="dark"] .ant-segmented .ant-segmented-item-selected,
+[data-theme="dark"] .ant-segmented .ant-segmented-thumb {
+  background: #24365b !important;
+  color: #edf3ff !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+}
+
+/* Ant Tabs → Soft glass pill tabs */
+.ant-tabs .ant-tabs-nav::before {
+  border-bottom-color: var(--dm-border) !important;
+}
+
+.ant-tabs .ant-tabs-tab {
+  padding: 7px 14px !important;
+  border-radius: 999px;
+  font-weight: 500;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.ant-tabs .ant-tabs-tab:hover {
+  background: var(--dm-accent-soft);
+}
+
+.ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
+  font-weight: 600 !important;
+}
+
+/* Frosted glass table container */
+.ant-table-wrapper .ant-table {
+  border-radius: 20px !important;
+  overflow: hidden;
+  background: var(--dm-surface) !important;
+  border: 1px solid var(--dm-border);
+  box-shadow: var(--dm-shadow-card);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th {
+  background: rgba(89, 52, 197, 0.035) !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dm-text-secondary) !important;
+  border-bottom-color: var(--dm-border) !important;
+}
+
+[data-theme="dark"] .ant-table-wrapper .ant-table-thead > tr > th {
+  background: rgba(135, 146, 255, 0.06) !important;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  border-bottom-color: var(--dm-border) !important;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr:hover > td {
+  background: rgba(89, 52, 197, 0.035) !important;
+}
+
+[data-theme="dark"] .ant-table-wrapper .ant-table-tbody > tr:hover > td {
+  background: rgba(135, 146, 255, 0.06) !important;
+}
+
+/* Live room frosted cards & recording pulse */
+.dm-live-card {
+  padding: 18px;
+  border-radius: 20px;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-surface);
+  box-shadow: var(--dm-shadow-card);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.dm-live-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--dm-border-strong);
+}
+
+.dm-live-card.is-recording {
+  border-color: rgba(225, 29, 72, 0.42);
+  box-shadow: 0 10px 26px rgba(225, 29, 72, 0.1), var(--dm-shadow-card);
+}
+
+.dm-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #e11d48;
+  display: inline-block;
+  animation: dmRecPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes dmRecPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.84); }
+}
+
+.dm-preset-card {
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 14px;
+  cursor: pointer;
+  border: 1px solid var(--dm-border);
+  background: var(--dm-surface);
+  color: var(--dm-text);
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease;
+}
+
+.dm-preset-card:hover {
+  border-color: var(--dm-border-strong);
+  transform: translateY(-1px);
+}
+
+.dm-preset-card.is-active {
+  border: 1.5px solid var(--dm-accent);
+  background: var(--dm-accent-soft);
+  box-shadow: 0 4px 14px rgba(89, 52, 197, 0.12);
+}
+
 /* Custom sleek scrollbars */
 ::-webkit-scrollbar {
   width: 8px;

@@ -1,4 +1,4 @@
-import { AppstoreOutlined, FolderOpenOutlined, UnorderedListOutlined } from "@ant-design/icons";
+import { AppstoreOutlined, FileTextOutlined, FolderOpenOutlined, UnorderedListOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Checkbox, Empty, Flex, Segmented } from "antd";
 import { useMemo, useRef, useState } from "react";
 
@@ -13,6 +13,7 @@ import {
   type Page,
 } from "../api";
 import { errorText, formatBytes, formatSpeed } from "../format";
+import { transcribeQueue } from "../lib/transcribeQueue";
 import { trackEvent } from "../telemetry";
 import DramaGroupCard from "./download/DramaGroupCard";
 import { groupDownloadRows, type DramaGroup, type Filter, type MergeTarget, type ViewMode } from "./download/groupUtils";
@@ -114,6 +115,46 @@ export default function DownloadList({
       const allSelected = completedIds.every((id) => current.has(id));
       return { ...prev, [group.key]: allSelected ? [] : completedIds };
     });
+  }
+
+  async function handleTranscribeGroup(group: DramaGroup) {
+    const completedItems = group.items.filter((item) => item.row.status === "completed");
+    const selectedSet = new Set(selectedByGroup[group.key] ?? []);
+    const chosen = selectedSet.size > 0 ? completedItems.filter((item) => selectedSet.has(item.row.id)) : completedItems;
+    if (chosen.length === 0) {
+      message.warning("当前分组没有已完成的视频文件");
+      return;
+    }
+    try {
+      await transcribeQueue.enqueue(
+        chosen.map((item) => ({
+          sourceType: "drama" as const,
+          sourceRef: item.row.id,
+          title: item.row.filename.replace(/\.[^.]+$/, ""),
+          filePath: item.row.dest,
+        })),
+      );
+      message.success(`已将 ${chosen.length} 个文件加入转文本队列`);
+      onNavigate("transcribe");
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  }
+
+  async function handleTranscribeRow(row: DownloadRow) {
+    try {
+      await transcribeQueue.enqueue([
+        {
+          sourceType: "drama",
+          sourceRef: row.id,
+          title: row.filename.replace(/\.[^.]+$/, ""),
+          filePath: row.dest,
+        },
+      ]);
+      message.success(`已将「${row.filename}」加入转文本队列`);
+    } catch (reason) {
+      setError(errorText(reason));
+    }
   }
 
   function openMergeModal(group: DramaGroup) {
@@ -256,9 +297,33 @@ export default function DownloadList({
           onClose={() => setLastMerged(null)}
           title={`合并完成：${lastMerged.filename}（共 ${lastMerged.mergedCount} 集 · ${formatBytes(lastMerged.fileSize)}）`}
           action={
-            <Button size="small" type="primary" icon={<FolderOpenOutlined />} onClick={() => void act(() => revealPath(lastMerged.outputPath))}>
-              打开位置
-            </Button>
+            <Flex gap={8}>
+              <Button
+                size="small"
+                icon={<FileTextOutlined />}
+                onClick={() =>
+                  void transcribeQueue
+                    .enqueue([
+                      {
+                        sourceType: "drama",
+                        sourceRef: lastMerged.outputPath,
+                        title: lastMerged.filename.replace(/\.[^.]+$/, ""),
+                        filePath: lastMerged.outputPath,
+                      },
+                    ])
+                    .then(() => {
+                      message.success("已将合并视频加入转文本队列");
+                      onNavigate("transcribe");
+                    })
+                    .catch((reason) => setError(errorText(reason)))
+                }
+              >
+                转文本
+              </Button>
+              <Button size="small" type="primary" icon={<FolderOpenOutlined />} onClick={() => void act(() => revealPath(lastMerged.outputPath))}>
+                打开位置
+              </Button>
+            </Flex>
           }
         />
       ) : null}
@@ -287,6 +352,8 @@ export default function DownloadList({
               onToggleSelectRow={(rowId, shiftKey) => toggleRowSelection(group, rowId, shiftKey)}
               onToggleSelectAll={() => toggleGroupAllCompleted(group)}
               onOpenMerge={() => openMergeModal(group)}
+              onTranscribeGroup={() => void handleTranscribeGroup(group)}
+              onTranscribeRow={(row) => void handleTranscribeRow(row)}
               onPause={(id) => void act(() => pauseDownload(id))}
               onResume={(id) => void act(() => resumeDownload(id))}
               onReveal={(dest) => void act(() => revealPath(dest))}
@@ -309,6 +376,7 @@ export default function DownloadList({
                 onResume={(id) => void act(() => resumeDownload(id))}
                 onReveal={(dest) => void act(() => revealPath(dest))}
                 onRemove={(id) => void act(() => removeDownload(id, deleteFile))}
+                onTranscribe={(item) => void handleTranscribeRow(item)}
               />
             </div>
           ))}

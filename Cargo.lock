@@ -654,7 +654,9 @@ dependencies = [
  "dm-core",
  "dm-db",
  "dm-download",
+ "dm-live",
  "dm-net",
+ "reqwest 0.12.28",
  "rfd",
  "serde",
  "serde_json",
@@ -662,6 +664,8 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -825,6 +829,25 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "dm-live"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "dm-db",
+ "flate2",
+ "regex",
+ "reqwest 0.12.28",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]

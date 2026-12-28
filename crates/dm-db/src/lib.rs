@@ -2,8 +2,10 @@
 
 mod download;
 mod error;
+mod live;
 mod schema;
 mod settings;
+mod transcribe;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -13,7 +15,11 @@ use rusqlite::{Connection, OpenFlags};
 
 pub use download::{DownloadRow, DownloadSource};
 pub use error::DbError;
+pub use live::{
+    DouyinAccountRow, LiveEventRow, LiveRecordPrefs, LiveRecordingRow, LiveRoomRow, NewLiveEvent,
+};
 pub use settings::Settings;
+pub use transcribe::TranscribeTaskRow;
 
 use download::{
     delete_download, insert_download, list_downloads, load_download, load_fallbacks, load_headers,
@@ -45,6 +51,7 @@ impl Database {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
         )?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         schema::migrate(&mut conn)?;
         let download_dir = dm_core::default_download_dir()?.display().to_string();
@@ -130,6 +137,207 @@ impl Database {
     pub fn delete_download(&self, id: &str) -> Result<(), DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
         delete_download(&conn, id)
+    }
+
+    pub fn list_live_rooms(&self) -> Result<Vec<LiveRoomRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::list_live_rooms(&conn)
+    }
+
+    pub fn get_live_room(&self, id: &str) -> Result<Option<LiveRoomRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::get_live_room(&conn, id)
+    }
+
+    pub fn insert_live_room(&self, room: &LiveRoomRow) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::insert_live_room(&conn, room)
+    }
+
+    pub fn update_live_room_meta(
+        &self,
+        id: &str,
+        web_rid: &str,
+        room_id: &str,
+        anchor_name: &str,
+        title: &str,
+    ) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::update_live_room_meta(&conn, id, web_rid, room_id, anchor_name, title, now_ms())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_live_room_rules(
+        &self,
+        id: &str,
+        tag: &str,
+        keywords: &str,
+        min_gift_diamond: i64,
+        account_id: &str,
+        record_mode: &str,
+        transcribe_mode: &str,
+        record_quality: &str,
+        segment_minutes: i64,
+    ) -> Result<Option<LiveRoomRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::update_live_room_rules(
+            &conn,
+            id,
+            tag,
+            keywords,
+            min_gift_diamond,
+            account_id,
+            record_mode,
+            transcribe_mode,
+            record_quality,
+            segment_minutes,
+            now_ms(),
+        )
+    }
+
+    pub fn list_live_recordings(
+        &self,
+        room_key: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<LiveRecordingRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::list_live_recordings(&conn, room_key, limit)
+    }
+
+    pub fn upsert_live_recording(&self, rec: &LiveRecordingRow) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::upsert_live_recording(&conn, rec)
+    }
+
+    pub fn delete_live_recording(&self, id: &str) -> Result<Option<String>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::delete_live_recording(&conn, id)
+    }
+
+    pub fn get_live_record_prefs(&self) -> Result<LiveRecordPrefs, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::get_live_record_prefs(&conn)
+    }
+
+    pub fn save_live_record_prefs(&self, prefs: &LiveRecordPrefs) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::save_live_record_prefs(&conn, prefs)
+    }
+
+    pub fn list_transcribe_tasks(&self) -> Result<Vec<TranscribeTaskRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        transcribe::list_transcribe_tasks(&conn)
+    }
+
+    pub fn get_transcribe_task(&self, id: &str) -> Result<Option<TranscribeTaskRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        transcribe::get_transcribe_task(&conn, id)
+    }
+
+    pub fn insert_transcribe_task(&self, task: &TranscribeTaskRow) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        transcribe::insert_transcribe_task(&conn, task)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_transcribe_task(
+        &self,
+        id: &str,
+        status: &str,
+        percent: i64,
+        duration_sec: Option<i64>,
+        transcript: Option<&str>,
+        segments_json: Option<&str>,
+        error: Option<&str>,
+    ) -> Result<Option<TranscribeTaskRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        transcribe::update_transcribe_task(
+            &conn,
+            id,
+            status,
+            percent,
+            duration_sec,
+            transcript,
+            segments_json,
+            error,
+            now_ms(),
+        )
+    }
+
+    pub fn delete_transcribe_task(&self, id: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        transcribe::delete_transcribe_task(&conn, id)
+    }
+
+    pub fn clear_completed_transcribe_tasks(&self) -> Result<usize, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        transcribe::clear_completed_transcribe_tasks(&conn)
+    }
+
+    pub fn list_douyin_accounts(&self) -> Result<Vec<DouyinAccountRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::list_douyin_accounts(&conn)
+    }
+
+    pub fn get_douyin_account(&self, id: &str) -> Result<Option<DouyinAccountRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::get_douyin_account(&conn, id)
+    }
+
+    pub fn upsert_douyin_account(&self, acc: &DouyinAccountRow) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::upsert_douyin_account(&conn, acc)
+    }
+
+    pub fn rename_douyin_account(
+        &self,
+        id: &str,
+        nickname: &str,
+    ) -> Result<Option<DouyinAccountRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::rename_douyin_account(&conn, id, nickname, now_ms())
+    }
+
+    pub fn delete_douyin_account(&self, id: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::delete_douyin_account(&conn, id)
+    }
+
+    pub fn delete_live_room(&self, id: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::delete_live_room(&conn, id)
+    }
+
+    pub fn insert_live_events_batch(&self, events: &[NewLiveEvent]) -> Result<usize, DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::insert_live_events_batch(&mut conn, events)
+    }
+
+    pub fn list_live_events(
+        &self,
+        room_key: Option<&str>,
+        event_type: Option<&str>,
+        alerts_only: bool,
+        limit: usize,
+    ) -> Result<Vec<LiveEventRow>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::list_live_events(&conn, room_key, event_type, alerts_only, limit)
+    }
+
+    pub fn clear_live_events(&self, room_key: Option<&str>) -> Result<usize, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::clear_live_events(&conn, room_key)
+    }
+
+    pub fn export_live_events_csv<W: std::io::Write>(
+        &self,
+        room_key: Option<&str>,
+        event_type: Option<&str>,
+        alerts_only: bool,
+        writer: &mut W,
+    ) -> Result<usize, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        live::export_live_events_csv(&conn, room_key, event_type, alerts_only, writer)
     }
 }
 
