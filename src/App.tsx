@@ -26,7 +26,7 @@ import Feed from "./pages/Feed";
 import LinkParse from "./pages/LinkParse";
 import LiveMonitor from "./pages/LiveMonitor";
 import SearchDownload from "./pages/SearchDownload";
-import Settings from "./pages/Settings";
+import Settings, { type SettingsTab } from "./pages/Settings";
 import TranscribeCenter from "./pages/TranscribeCenter";
 import LocalMediaToolsPage from "./pages/tools/LocalMediaToolsPage";
 import MediaParsePage from "./pages/tools/MediaParsePage";
@@ -43,6 +43,7 @@ export default function App({
   onToggleTheme: () => void;
 }) {
   const [page, setPage] = useState<Page>("link");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [visited, setVisited] = useState<Page[]>(["link"]);
   const [rows, setRows] = useState<DownloadRow[]>([]);
   const [speeds, setSpeeds] = useState<Record<string, number>>({});
@@ -333,7 +334,15 @@ export default function App({
               {id === "live" ? <LiveMonitor active={page === "live"} onNavigate={openPage} /> : null}
               {id === "douyin-accounts" ? <DouyinAccounts active={page === "douyin-accounts"} /> : null}
               {id === "list" ? <DownloadList rows={rows} speeds={speeds} onNavigate={openPage} /> : null}
-              {id === "transcribe" ? <TranscribeCenter active={page === "transcribe"} /> : null}
+              {id === "transcribe" ? (
+                <TranscribeCenter
+                  active={page === "transcribe"}
+                  onOpenEngineSettings={() => {
+                    setSettingsTab("transcribe");
+                    openPage("settings");
+                  }}
+                />
+              ) : null}
               {id === "media-parse" ? (
                 <MediaParsePage
                   authed={authed}
@@ -359,6 +368,8 @@ export default function App({
                   installing={updater.installing}
                   checkError={updater.checkError}
                   authRevision={authRevision}
+                  activeTab={settingsTab}
+                  onTabChange={setSettingsTab}
                   onCheck={() => void updater.checkForUpdate(true).then(reportUpdate)}
                   onOpenUpdate={() => void updater.openDialog().then(reportUpdate)}
                   onOpenLogin={() => openLoginPrompt()}

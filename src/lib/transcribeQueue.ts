@@ -2,61 +2,31 @@
  * 本地持久化转文本后台队列：
  * - 统一承接「短剧剧集」「直播录制 / 实时切片」「本地音视频文件」；
  * - 最多 2 路并发，每步进度实时写回本地 SQLite，切页面不中断；
- * - 复用内置轻量音频提取 + 云端转写接口，若未登录或云端接口暂未开通会给出清晰提示并支持一键重试。
+ * - 通过 TRANSCRIBE_PROVIDERS 策略适配器按当前引擎分发执行，方便扩展更多转写引擎。
  */
 
 import {
-  createGatewayUploadUrl,
-  enqueueGatewayTranscribe,
-  isAuthError,
   isDesktop,
   onLiveRecordReady,
-  pollGatewayTask,
-  prepareAudioForTranscribe,
+  onWhisperTranscribeProgress,
   transcribeClearCompleted,
   transcribeEnqueueTasks,
   transcribeListTasks,
   transcribeRemoveTask,
   transcribeUpdateTask,
-  uploadFileToPresignedUrl,
+  whisperGetStatus,
   type EnqueueTranscribeItem,
   type TranscribeTaskRow,
 } from "../api";
 import { errorText } from "../format";
+import {
+  resolveTranscribeProvider,
+  type TranscribeProgressPatch,
+} from "./transcribe/providers";
 
 const MAX_CONCURRENCY = 2;
 
 type Listener = (tasks: TranscribeTaskRow[]) => void;
-
-function extractTranscript(result: Record<string, unknown> | undefined): {
-  text: string;
-  segmentsJson: string;
-} {
-  if (!result) return { text: "", segmentsJson: "[]" };
-  const segments = Array.isArray(result.segments) ? result.segments : [];
-  let text = "";
-  for (const key of ["text", "transcript", "content"]) {
-    const val = result[key];
-    if (typeof val === "string" && val.trim()) {
-      text = val.trim();
-      break;
-    }
-  }
-  if (!text && segments.length > 0) {
-    text = segments
-      .map((seg) =>
-        seg && typeof seg === "object" && typeof (seg as { text?: unknown }).text === "string"
-          ? ((seg as { text: string }).text || "").trim()
-          : "",
-      )
-      .filter(Boolean)
-      .join("\n");
-  }
-  return {
-    text,
-    segmentsJson: JSON.stringify(segments),
-  };
-}
 
 class LocalTranscribeQueue {
   private tasks: TranscribeTaskRow[] = [];
@@ -97,6 +67,17 @@ class LocalTranscribeQueue {
       ]);
     });
 
+    // 监听本地 Whisper 离线转写进度
+    void onWhisperTranscribeProgress((payload) => {
+      if (!this.running.has(payload.taskId)) return;
+      const pct = Math.min(95, Math.max(15, payload.percent || 25));
+      void this.patchTask(payload.taskId, {
+        status: pct < 25 ? "preparing" : "transcribing",
+        percent: pct,
+        error: null,
+      });
+    });
+
     this.pump();
   }
 
@@ -131,12 +112,7 @@ class LocalTranscribeQueue {
 
   async retry(id: string): Promise<void> {
     if (!isDesktop) return;
-    await transcribeUpdateTask({
-      id,
-      status: "queued",
-      percent: 0,
-      error: null,
-    });
+    await transcribeUpdateTask({ id, status: "queued", percent: 0, error: null });
     await this.refresh();
     this.pump();
   }
@@ -169,17 +145,7 @@ class LocalTranscribeQueue {
     }
   }
 
-  private async patchTask(
-    id: string,
-    patch: {
-      status: string;
-      percent: number;
-      durationSec?: number | null;
-      transcript?: string | null;
-      segmentsJson?: string | null;
-      error?: string | null;
-    },
-  ) {
+  private async patchTask(id: string, patch: TranscribeProgressPatch) {
     const updated = await transcribeUpdateTask({ id, ...patch });
     if (updated) {
       this.tasks = this.tasks.map((t) => (t.id === id ? updated : t));
@@ -188,53 +154,23 @@ class LocalTranscribeQueue {
   }
 
   private async runOne(task: TranscribeTaskRow) {
+    const whisperStatus = await whisperGetStatus().catch(() => null);
+    const provider = resolveTranscribeProvider(whisperStatus?.config.provider);
+
     try {
-      await this.patchTask(task.id, { status: "preparing", percent: 15, error: null });
-      const prepared = await prepareAudioForTranscribe(task.filePath);
-
-      await this.patchTask(task.id, { status: "uploading", percent: 35, error: null });
-      const uploadTicket = await createGatewayUploadUrl(
-        prepared.filename,
-        prepared.contentType,
-      );
-      await uploadFileToPresignedUrl(
-        prepared.tempPath,
-        uploadTicket.url,
-        prepared.contentType,
-        true,
-      );
-
-      await this.patchTask(task.id, { status: "transcribing", percent: 55, error: null });
-      const fileMb = Number((prepared.fileSize / (1024 * 1024)).toFixed(2));
-      const { task_id } = await enqueueGatewayTranscribe({
-        url: uploadTicket.public_url,
-        source: "upload",
-        benefit_code: "audio_to_text",
-        file_mb: fileMb,
+      const output = await provider.run(task, {
+        onProgress: (patch) => this.patchTask(task.id, patch),
       });
-
-      const done = await pollGatewayTask(task_id, {
-        onProgress: (info) => {
-          const pct = Math.min(95, Math.max(55, info.percent || 70));
-          void this.patchTask(task.id, { status: "transcribing", percent: pct, error: null });
-        },
-      });
-
-      const { text, segmentsJson } = extractTranscript(done.task_result);
       await this.patchTask(task.id, {
         status: "completed",
         percent: 100,
-        transcript: text || "已完成识别，未检测到有效语音内容。",
-        segmentsJson,
+        durationSec: output.durationSec ?? null,
+        transcript: output.transcript,
+        segmentsJson: output.segmentsJson,
         error: null,
       });
     } catch (reason) {
-      let friendly = errorText(reason);
-      if (isAuthError(reason)) {
-        friendly = "请先登录左下角账号后再重试转文本";
-      } else if (friendly.includes("404")) {
-        friendly = "云端转写服务尚未开启，开通后点击「重试」即可继续";
-      }
+      const friendly = provider.formatError ? provider.formatError(reason) : errorText(reason);
       await this.patchTask(task.id, {
         status: "failed",
         percent: 0,

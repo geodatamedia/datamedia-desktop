@@ -50,4 +50,13 @@ commands.allow = [
   "transcribe_remove_task",
   "transcribe_clear_completed",
   "transcribe_export_text",
+  "whisper_get_status",
+  "whisper_save_config",
+  "whisper_install_engine",
+  "whisper_download_model",
+  "whisper_cancel_download",
+  "whisper_delete_model",
+  "whisper_pick_binary",
+  "whisper_import_model",
+  "transcribe_local_whisper",
 ]

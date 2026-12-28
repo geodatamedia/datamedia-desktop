@@ -1549,3 +1549,119 @@ export function transcribeExportText(
 ): Promise<string | null> {
   return invoke("transcribe_export_text", { defaultName, content, ext });
 }
+
+// ─── 本地 Whisper 引擎与离线转文本 ──────────────────────────────────────
+
+export type TranscribeProvider = "cloud" | "local";
+
+export interface WhisperConfig {
+  provider: TranscribeProvider;
+  activeModel: string;
+  language: "zh" | "auto" | "en" | string;
+  mirror: "hf-mirror" | "huggingface" | string;
+  customBinaryPath: string;
+}
+
+export interface WhisperModelInfo {
+  id: string;
+  name: string;
+  filename: string;
+  sizeLabel: string;
+  sizeBytes: number;
+  desc: string;
+  recommended: boolean;
+  installed: boolean;
+  fileSize: number;
+  filePath: string;
+}
+
+export interface WhisperStatus {
+  config: WhisperConfig;
+  engineInstalled: boolean;
+  enginePath: string;
+  engineSource: string;
+  platform: string;
+  hardwareHint: string;
+  hasHomebrew: boolean;
+  modelsDir: string;
+  models: WhisperModelInfo[];
+  ready: boolean;
+}
+
+export interface WhisperDownloadProgress {
+  target: string;
+  status: "downloading" | "extracting" | "installing" | "completed" | "cancelled" | "failed" | string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  message: string;
+}
+
+export interface WhisperTranscribeProgress {
+  taskId: string;
+  percent: number;
+}
+
+export interface LocalTranscribeResult {
+  text: string;
+  segmentsJson: string;
+  durationSec: number;
+}
+
+export function whisperGetStatus(): Promise<WhisperStatus> {
+  return invoke("whisper_get_status");
+}
+
+export function whisperSaveConfig(config: WhisperConfig): Promise<WhisperStatus> {
+  return invoke("whisper_save_config", { config });
+}
+
+export function whisperInstallEngine(): Promise<WhisperStatus> {
+  return invoke("whisper_install_engine");
+}
+
+export function whisperDownloadModel(
+  modelId: string,
+  mirror?: string,
+): Promise<WhisperStatus> {
+  return invoke("whisper_download_model", { modelId, mirror: mirror ?? null });
+}
+
+export function whisperCancelDownload(target: string): Promise<boolean> {
+  return invoke("whisper_cancel_download", { target });
+}
+
+export function whisperDeleteModel(filename: string): Promise<WhisperStatus> {
+  return invoke("whisper_delete_model", { filename });
+}
+
+export function whisperPickBinary(): Promise<WhisperStatus | null> {
+  return invoke("whisper_pick_binary");
+}
+
+export function whisperImportModel(): Promise<WhisperStatus | null> {
+  return invoke("whisper_import_model");
+}
+
+export function transcribeLocalWhisper(
+  taskId: string,
+  inputPath: string,
+): Promise<LocalTranscribeResult> {
+  return invoke("transcribe_local_whisper", { taskId, inputPath });
+}
+
+export function onWhisperDownloadProgress(
+  handler: (payload: WhisperDownloadProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<WhisperDownloadProgress>("whisper://download-progress", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onWhisperTranscribeProgress(
+  handler: (payload: WhisperTranscribeProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<WhisperTranscribeProgress>("whisper://transcribe-progress", (event) =>
+    handler(event.payload),
+  );
+}

@@ -9,7 +9,7 @@ use dm_download::DownloadHub;
 use dm_live::{LiveDashboardSnapshot, LiveMonitorHub, LiveRoomSnapshot};
 use dm_net::ProbeInfo;
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -733,4 +733,112 @@ pub async fn transcribe_export_text(
     };
     std::fs::write(&path, content).map_err(|e| e.to_string())?;
     Ok(Some(path.display().to_string()))
+}
+
+// ─── 本地 Whisper 引擎与离线转文本 ────────────────────────────────────────
+
+#[tauri::command]
+pub fn whisper_get_status() -> Result<crate::whisper::WhisperStatus, String> {
+    crate::whisper::get_status()
+}
+
+#[tauri::command]
+pub fn whisper_save_config(
+    config: crate::whisper::WhisperConfig,
+) -> Result<crate::whisper::WhisperStatus, String> {
+    crate::whisper::save_config(config)?;
+    crate::whisper::get_status()
+}
+
+#[tauri::command]
+pub async fn whisper_install_engine(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    whisper_state: State<'_, Arc<crate::whisper::WhisperManagerState>>,
+) -> Result<crate::whisper::WhisperStatus, String> {
+    let proxy = db
+        .settings()
+        .ok()
+        .and_then(|s| dm_net::resolve_effective_proxy(&s).ok());
+    crate::whisper::install_engine(app, whisper_state.inner().clone(), proxy).await
+}
+
+#[tauri::command]
+pub async fn whisper_download_model(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    whisper_state: State<'_, Arc<crate::whisper::WhisperManagerState>>,
+    model_id: String,
+    mirror: Option<String>,
+) -> Result<crate::whisper::WhisperStatus, String> {
+    let proxy = db
+        .settings()
+        .ok()
+        .and_then(|s| dm_net::resolve_effective_proxy(&s).ok());
+    crate::whisper::download_model(app, whisper_state.inner().clone(), model_id, mirror, proxy).await
+}
+
+#[tauri::command]
+pub fn whisper_cancel_download(
+    whisper_state: State<'_, Arc<crate::whisper::WhisperManagerState>>,
+    target: String,
+) -> bool {
+    whisper_state.cancel(&target)
+}
+
+#[tauri::command]
+pub fn whisper_delete_model(filename: String) -> Result<crate::whisper::WhisperStatus, String> {
+    crate::whisper::delete_model(&filename)
+}
+
+#[tauri::command]
+pub async fn whisper_pick_binary() -> Result<Option<crate::whisper::WhisperStatus>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("选择 whisper-cli 可执行文件")
+            .pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let mut cfg = crate::whisper::load_config();
+    cfg.custom_binary_path = path.display().to_string();
+    crate::whisper::save_config(cfg)?;
+    Ok(Some(crate::whisper::get_status()?))
+}
+
+#[tauri::command]
+pub async fn whisper_import_model() -> Result<Option<crate::whisper::WhisperStatus>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("导入 Whisper GGML 模型文件 (.bin)")
+            .add_filter("Whisper GGML 模型", &["bin"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let status = tauri::async_runtime::spawn_blocking(move || crate::whisper::import_model_file(&path))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(Some(status))
+}
+
+#[tauri::command]
+pub async fn transcribe_local_whisper(
+    app: AppHandle,
+    task_id: String,
+    input_path: String,
+) -> Result<crate::whisper::LocalTranscribeResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::whisper::run_local_transcribe(&app, &task_id, &input_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

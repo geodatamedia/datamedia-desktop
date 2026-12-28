@@ -1,17 +1,23 @@
-import { CloudDownloadOutlined, CopyOutlined, FolderOpenOutlined, SaveOutlined, SyncOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Flex, Form, Input, Radio, Space, Spin, Tag } from "antd";
-import { useEffect, useState } from "react";
+import { CloudDownloadOutlined, CopyOutlined, FolderOpenOutlined, SaveOutlined, SettingOutlined, SoundOutlined, SyncOutlined } from "@ant-design/icons";
+import { Alert, App, Button, Flex, Form, Input, Radio, Segmented, Space, Spin, Tag } from "antd";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   getSettings,
+  isDesktop,
   logoutAccount,
   pickDirectory,
   saveSettings,
+  whisperGetStatus,
   type Settings as SettingsModel,
+  type WhisperStatus,
 } from "../api";
 import { errorText, versionLabel } from "../format";
 import { trackEvent } from "../telemetry";
 import type { AvailableUpdate } from "../updater";
+import WhisperSetupView from "./transcribe/WhisperSetupView";
+
+export type SettingsTab = "general" | "transcribe";
 
 export default function Settings({
   version,
@@ -21,6 +27,8 @@ export default function Settings({
   installing,
   checkError,
   authRevision,
+  activeTab,
+  onTabChange,
   onCheck,
   onOpenUpdate,
   onOpenLogin,
@@ -32,6 +40,8 @@ export default function Settings({
   installing: boolean;
   checkError: string | null;
   authRevision: number;
+  activeTab: SettingsTab;
+  onTabChange: (tab: SettingsTab) => void;
   onCheck: () => void;
   onOpenUpdate: () => void;
   onOpenLogin: () => void;
@@ -40,12 +50,33 @@ export default function Settings({
   const [form, setForm] = useState<SettingsModel | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [whisperStatus, setWhisperStatus] = useState<WhisperStatus | null>(null);
+  const [whisperError, setWhisperError] = useState<string | null>(null);
+
+  const loadWhisperStatus = useCallback(async () => {
+    if (!isDesktop) {
+      setWhisperError("本地 Whisper 仅支持桌面端使用");
+      return;
+    }
+    setWhisperError(null);
+    try {
+      setWhisperStatus(await whisperGetStatus());
+    } catch (reason) {
+      setWhisperError(errorText(reason));
+    }
+  }, []);
 
   useEffect(() => {
     void getSettings()
       .then((loaded) => setForm(loaded))
       .catch((reason) => setError(errorText(reason)));
   }, [authRevision]);
+
+  useEffect(() => {
+    if (activeTab === "transcribe") {
+      void loadWhisperStatus();
+    }
+  }, [activeTab, loadWhisperStatus]);
 
   if (!form) {
     return (
@@ -127,16 +158,54 @@ export default function Settings({
       <div className="dm-page-header">
         <div>
           <h1 className="dm-page-title">设置</h1>
-          <p className="dm-page-subtitle">管理本地存储目录、代理配置与软件更新。</p>
+          <p className="dm-page-subtitle">管理本地存储目录、转录引擎、代理配置与软件更新。</p>
         </div>
-        <Button type="primary" size="large" icon={<SaveOutlined />} htmlType="submit" loading={busy}>
-          保存设置
-        </Button>
+        {activeTab === "general" ? (
+          <Button type="primary" size="large" icon={<SaveOutlined />} htmlType="submit" loading={busy}>
+            保存设置
+          </Button>
+        ) : null}
       </div>
 
-      {error ? <Alert type="error" showIcon title={error} /> : null}
+      <div>
+        <Segmented
+          value={activeTab}
+          onChange={(v) => onTabChange(v as SettingsTab)}
+          options={[
+            {
+              value: "general",
+              label: (
+                <Space size={6}>
+                  <SettingOutlined />
+                  <span>常规设置</span>
+                </Space>
+              ),
+            },
+            {
+              value: "transcribe",
+              label: (
+                <Space size={6}>
+                  <SoundOutlined />
+                  <span>转录引擎</span>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </div>
 
-      <div className="dm-settings-grid">
+      {activeTab === "transcribe" ? (
+        <WhisperSetupView
+          status={whisperStatus}
+          loadError={whisperError}
+          onStatusChange={setWhisperStatus}
+          onRetryLoad={() => void loadWhisperStatus()}
+        />
+      ) : (
+        <>
+          {error ? <Alert type="error" showIcon title={error} /> : null}
+
+          <div className="dm-settings-grid">
         <div className="dm-settings-col">
           <section className="dm-card">
             <h2 className="dm-settings-card-title">存储位置</h2>
@@ -404,6 +473,8 @@ export default function Settings({
           </section>
         </div>
       </div>
+        </>
+      )}
     </Form>
   );
 }

@@ -3,6 +3,7 @@ mod google_auth;
 mod live_signer;
 mod media;
 mod merge;
+mod whisper;
 
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ pub fn run() {
         dm_download::decrypt_file(path, key).map_err(|error| error.to_string())
     }));
     let google_auth_state = Arc::new(google_auth::GoogleAuthState::default());
+    let whisper_state = Arc::new(whisper::WhisperManagerState::default());
     let (live_hub, mut live_events) =
         tauri::async_runtime::block_on(async { LiveMonitorHub::new(db.clone()) });
     let live_hub_setup = live_hub.clone();
@@ -31,6 +33,7 @@ pub fn run() {
         .manage(hub)
         .manage(live_hub)
         .manage(google_auth_state)
+        .manage(whisper_state)
         .setup(move |app| {
             let signer = Arc::new(live_signer::TauriLiveSigner::new(
                 app.handle().clone(),
@@ -157,6 +160,15 @@ pub fn run() {
             commands::transcribe_remove_task,
             commands::transcribe_clear_completed,
             commands::transcribe_export_text,
+            commands::whisper_get_status,
+            commands::whisper_save_config,
+            commands::whisper_install_engine,
+            commands::whisper_download_model,
+            commands::whisper_cancel_download,
+            commands::whisper_delete_model,
+            commands::whisper_pick_binary,
+            commands::whisper_import_model,
+            commands::transcribe_local_whisper,
         ])
         .run(tauri::generate_context!())
         .expect("启动 DataMedia 失败");

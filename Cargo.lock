@@ -656,6 +656,7 @@ dependencies = [
  "dm-download",
  "dm-live",
  "dm-net",
+ "reqwest 0.12.28",
  "rfd",
  "serde",
  "serde_json",
