@@ -475,9 +475,11 @@ export default function LiveMonitor({
       {/* 头部标题与核心操作 */}
       <div className="dm-page-header">
         <div>
-          <h1 className="dm-page-title">多平台直播监控与录制</h1>
+          {/* <h1 className="dm-page-title">多平台直播监控与录制</h1> */}
+          <h1 className="dm-page-title">抖音直播监控与录制</h1>
           <p className="dm-page-subtitle">
-            支持抖音、B站、快手、虎牙、小红书、TikTok 开播自动值守录制、分段封装与一键转文本
+            {/* 支持抖音、B站、快手、虎牙、小红书、TikTok 开播自动值守录制、分段封装与一键转文本 */}
+            支持抖音开播自动值守录制、分段封装与一键转文本
           </p>
         </div>
         <Space wrap>
@@ -613,11 +615,11 @@ export default function LiveMonitor({
               options={[
                 { value: "all", label: "全部平台" },
                 { value: "douyin", label: "抖音" },
-                { value: "bilibili", label: "B站" },
-                { value: "kuaishou", label: "快手" },
-                { value: "huya", label: "虎牙" },
-                { value: "xiaohongshu", label: "小红书" },
-                { value: "tiktok", label: "TikTok" },
+                // { value: "bilibili", label: "B站" },
+                // { value: "kuaishou", label: "快手" },
+                // { value: "huya", label: "虎牙" },
+                // { value: "xiaohongshu", label: "小红书" },
+                // { value: "tiktok", label: "TikTok" },
               ]}
             />
             <Select
@@ -732,7 +734,7 @@ export default function LiveMonitor({
                           <Tag color="cyan" style={{ margin: 0 }}>下播转文本</Tag>
                         ) : null}
                       </div>
-                      {r.title ? (
+                      {r.status === "live" && r.title ? (
                         <div style={{ fontSize: 12, opacity: 0.75 }} title={r.title}>
                           {r.title}
                         </div>
@@ -878,7 +880,8 @@ export default function LiveMonitor({
               rows={4}
               value={addText}
               onChange={(e) => setAddText(e.target.value)}
-              placeholder={"https://live.douyin.com/123456789\nhttps://live.bilibili.com/21452505\nhttps://live.kuaishou.com/u/主播ID\nhttps://www.huya.com/660000\nhttps://www.tiktok.com/@username/live"}
+              // placeholder={"https://live.douyin.com/123456789\nhttps://live.bilibili.com/21452505\nhttps://live.kuaishou.com/u/主播ID\nhttps://www.huya.com/660000\nhttps://www.tiktok.com/@username/live"}
+              placeholder={"https://live.douyin.com/123456789\n或直接输入抖音直播间房间号"}
             />
           </div>
 

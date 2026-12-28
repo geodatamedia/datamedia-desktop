@@ -68,9 +68,9 @@ export default function RoomCard({
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
             }}
-            title={r.title}
+            title={isLive && r.title ? r.title : `房间号: ${r.webRid || "识别中"}`}
           >
-            {r.title || `房间号: ${r.webRid || "识别中"}`}
+            {isLive && r.title ? r.title : `房间号: ${r.webRid || "识别中"}`}
           </div>
         </div>
         <Tooltip title={r.error || undefined}>
