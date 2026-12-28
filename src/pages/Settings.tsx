@@ -3,6 +3,7 @@ import { Alert, App, Button, Flex, Form, Input, Radio, Segmented, Space, Spin, T
 import { useCallback, useEffect, useState } from "react";
 
 import {
+  fetchTranscribeCreditRate,
   getSettings,
   isDesktop,
   logoutAccount,
@@ -10,6 +11,7 @@ import {
   saveSettings,
   whisperGetStatus,
   type Settings as SettingsModel,
+  type UserProfile,
   type WhisperStatus,
 } from "../api";
 import { errorText, versionLabel } from "../format";
@@ -27,11 +29,13 @@ export default function Settings({
   installing,
   checkError,
   authRevision,
+  profile,
   activeTab,
   onTabChange,
   onCheck,
   onOpenUpdate,
   onOpenLogin,
+  onOpenCreditHistory,
 }: {
   version: string;
   available: AvailableUpdate | null;
@@ -40,11 +44,13 @@ export default function Settings({
   installing: boolean;
   checkError: string | null;
   authRevision: number;
+  profile: UserProfile | null;
   activeTab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
   onCheck: () => void;
   onOpenUpdate: () => void;
   onOpenLogin: () => void;
+  onOpenCreditHistory: () => void;
 }) {
   const { message } = App.useApp();
   const [form, setForm] = useState<SettingsModel | null>(null);
@@ -52,6 +58,7 @@ export default function Settings({
   const [busy, setBusy] = useState(false);
   const [whisperStatus, setWhisperStatus] = useState<WhisperStatus | null>(null);
   const [whisperError, setWhisperError] = useState<string | null>(null);
+  const [transcribeRate, setTranscribeRate] = useState<number>(1);
 
   const loadWhisperStatus = useCallback(async () => {
     if (!isDesktop) {
@@ -70,6 +77,7 @@ export default function Settings({
     void getSettings()
       .then((loaded) => setForm(loaded))
       .catch((reason) => setError(errorText(reason)));
+    void fetchTranscribeCreditRate().then(setTranscribeRate);
   }, [authRevision]);
 
   useEffect(() => {
@@ -198,6 +206,7 @@ export default function Settings({
         <WhisperSetupView
           status={whisperStatus}
           loadError={whisperError}
+          transcribeRate={transcribeRate}
           onStatusChange={setWhisperStatus}
           onRetryLoad={() => void loadWhisperStatus()}
         />
@@ -430,6 +439,45 @@ export default function Settings({
                 )}
               </Space>
             </Flex>
+
+            <div
+              style={{
+                marginTop: 14,
+                padding: "11px 14px",
+                borderRadius: 12,
+                background: "var(--dm-surface-elevated)",
+                border: "1px solid var(--dm-border)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--dm-text)" }}>
+                  云端转录计费标准
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--dm-text-secondary)", marginTop: 2 }}>
+                  按分钟计费，不足 1 分钟按 1 分钟计 · 可在「转录引擎」切换本地 Whisper 免费离线转录
+                </div>
+              </div>
+              <Space size={10} wrap>
+                {typeof profile?.credits === "number" ? (
+                  <span className="tabular-nums" style={{ fontSize: 12, color: "var(--dm-text-secondary)" }}>
+                    余额 <strong style={{ color: "var(--dm-text)" }}>{profile.credits.toLocaleString("zh-CN")}</strong> 积分
+                  </span>
+                ) : null}
+                <Tag color="purple" className="tabular-nums" style={{ margin: 0, fontWeight: 600 }}>
+                  {transcribeRate} 积分 / 分钟
+                </Tag>
+                {form.accessToken ? (
+                  <Button size="small" onClick={onOpenCreditHistory}>
+                    积分流水
+                  </Button>
+                ) : null}
+              </Space>
+            </div>
           </section>
 
           <section className="dm-card">

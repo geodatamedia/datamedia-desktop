@@ -25,8 +25,10 @@ import DouyinAccounts from "./pages/DouyinAccounts";
 import Feed from "./pages/Feed";
 import LinkParse from "./pages/LinkParse";
 import LiveMonitor from "./pages/LiveMonitor";
+import Profile from "./pages/Profile";
 import SearchDownload from "./pages/SearchDownload";
 import Settings, { type SettingsTab } from "./pages/Settings";
+import CreditHistoryDrawer from "./pages/settings/CreditHistoryDrawer";
 import TranscribeCenter from "./pages/TranscribeCenter";
 import LocalMediaToolsPage from "./pages/tools/LocalMediaToolsPage";
 import MediaParsePage from "./pages/tools/MediaParsePage";
@@ -44,6 +46,7 @@ export default function App({
 }) {
   const [page, setPage] = useState<Page>("link");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
+  const [creditHistoryOpen, setCreditHistoryOpen] = useState(false);
   const [visited, setVisited] = useState<Page[]>(["link"]);
   const [rows, setRows] = useState<DownloadRow[]>([]);
   const [speeds, setSpeeds] = useState<Record<string, number>>({});
@@ -248,6 +251,7 @@ export default function App({
         onNavigate={openPage}
         onToggleTheme={handleToggleTheme}
         onOpenLogin={() => openLoginPrompt()}
+        onOpenCreditHistory={() => setCreditHistoryOpen(true)}
         onLogout={() => {
           trackEvent("logout", {
             eventType: "action",
@@ -293,6 +297,12 @@ export default function App({
         onDismiss={updater.dismiss}
       />
 
+      <CreditHistoryDrawer
+        open={creditHistoryOpen}
+        profile={profile}
+        onClose={() => setCreditHistoryOpen(false)}
+      />
+
       <main className="dm-main">
         {bootError ? <Alert type="error" showIcon title={bootError} /> : null}
         <div className="dm-page">
@@ -334,6 +344,29 @@ export default function App({
               {id === "live" ? <LiveMonitor active={page === "live"} onNavigate={openPage} /> : null}
               {id === "douyin-accounts" ? <DouyinAccounts active={page === "douyin-accounts"} /> : null}
               {id === "list" ? <DownloadList rows={rows} speeds={speeds} onNavigate={openPage} /> : null}
+              {id === "profile" ? (
+                <Profile
+                  active={page === "profile"}
+                  authed={authed}
+                  account={account}
+                  profile={profile}
+                  onRefreshProfile={syncAuth}
+                  onOpenLogin={() => openLoginPrompt()}
+                  onLogout={() => {
+                    trackEvent("logout", {
+                      eventType: "action",
+                      page: pageRef.current,
+                      target: "auth.logout",
+                      immediate: true,
+                    });
+                    void logoutAccount().then(() => message.success("已退出登录"));
+                  }}
+                  onOpenTranscribeSettings={() => {
+                    setSettingsTab("transcribe");
+                    openPage("settings");
+                  }}
+                />
+              ) : null}
               {id === "transcribe" ? (
                 <TranscribeCenter
                   active={page === "transcribe"}
@@ -368,11 +401,13 @@ export default function App({
                   installing={updater.installing}
                   checkError={updater.checkError}
                   authRevision={authRevision}
+                  profile={profile}
                   activeTab={settingsTab}
                   onTabChange={setSettingsTab}
                   onCheck={() => void updater.checkForUpdate(true).then(reportUpdate)}
                   onOpenUpdate={() => void updater.openDialog().then(reportUpdate)}
                   onOpenLogin={() => openLoginPrompt()}
+                  onOpenCreditHistory={() => setCreditHistoryOpen(true)}
                 />
               ) : null}
             </div>

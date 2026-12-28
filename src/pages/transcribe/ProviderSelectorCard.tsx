@@ -44,11 +44,13 @@ export function StepBadge({ num, done }: { num: number; done: boolean }) {
 export default function ProviderSelectorCard({
   status,
   refreshing,
+  transcribeRate = 1,
   onRefresh,
   onSelectProvider,
 }: {
   status: WhisperStatus;
   refreshing: boolean;
+  transcribeRate?: number;
   onRefresh: () => void;
   onSelectProvider: (provider: TranscribeProvider) => void;
 }) {
@@ -78,10 +80,13 @@ export default function ProviderSelectorCard({
           onClick={() => onSelectProvider("cloud")}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
-            <Space size={8}>
+            <Space size={8} wrap>
               <CloudOutlined style={{ fontSize: 16, color: "var(--dm-accent)" }} />
               <span style={{ fontWeight: 700, fontSize: 14 }}>云端转录</span>
               <Tag color="purple" style={{ margin: 0, fontSize: 11 }}>DataMedia 官方</Tag>
+              <Tag className="tabular-nums" style={{ margin: 0, fontSize: 11 }}>
+                {transcribeRate} 积分/分钟
+              </Tag>
             </Space>
             {!isLocal ? <CheckCircleFilled style={{ color: "var(--dm-accent)", fontSize: 16 }} /> : null}
           </div>

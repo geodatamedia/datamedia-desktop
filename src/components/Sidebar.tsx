@@ -54,6 +54,7 @@ const CONTENT_TOOL_ITEMS: NavItem[] = [
 
 const MANAGE_ITEMS: NavItem[] = [
   { key: "list", label: "下载列表", icon: <DownloadOutlined /> },
+  { key: "profile", label: "个人中心", icon: <UserOutlined /> },
   { key: "settings", label: "设置", icon: <SettingOutlined /> },
 ];
 
@@ -93,6 +94,7 @@ export default function Sidebar({
   onNavigate,
   onToggleTheme,
   onOpenLogin,
+  onOpenCreditHistory,
   onLogout,
 }: {
   page: Page;
@@ -106,6 +108,7 @@ export default function Sidebar({
   onNavigate: (next: Page) => void;
   onToggleTheme: () => void;
   onOpenLogin: () => void;
+  onOpenCreditHistory: () => void;
   onLogout: () => void;
 }) {
   function renderNavGroup(title: string, groupItems: NavItem[]) {
@@ -176,6 +179,32 @@ export default function Sidebar({
             trigger={["click"]}
             menu={{
               items: [
+                ...(typeof profile?.credits === "number"
+                  ? [
+                      {
+                        key: "credits",
+                        disabled: true,
+                        label: (
+                          <span className="tabular-nums" style={{ fontSize: 12, color: "var(--dm-text-secondary)" }}>
+                            可用积分：<strong style={{ color: "var(--dm-text)" }}>{profile.credits.toLocaleString("zh-CN")}</strong>
+                          </span>
+                        ),
+                      },
+                      { type: "divider" as const },
+                    ]
+                  : []),
+                {
+                  key: "profile",
+                  icon: <UserOutlined />,
+                  label: "个人中心",
+                  onClick: () => onNavigate("profile"),
+                },
+                {
+                  key: "credit-history",
+                  icon: <FileTextOutlined />,
+                  label: "积分流水",
+                  onClick: onOpenCreditHistory,
+                },
                 {
                   key: "switch",
                   icon: <SwapOutlined />,

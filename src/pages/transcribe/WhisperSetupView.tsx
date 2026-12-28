@@ -26,11 +26,13 @@ import WhisperModelsCard from "./WhisperModelsCard";
 export default function WhisperSetupView({
   status,
   loadError,
+  transcribeRate = 1,
   onStatusChange,
   onRetryLoad,
 }: {
   status: WhisperStatus | null;
   loadError?: string | null;
+  transcribeRate?: number;
   onStatusChange: (next: WhisperStatus) => void;
   onRetryLoad?: () => void;
 }) {
@@ -204,6 +206,7 @@ export default function WhisperSetupView({
       <ProviderSelectorCard
         status={status}
         refreshing={refreshing}
+        transcribeRate={transcribeRate}
         onRefresh={() => void refresh()}
         onSelectProvider={(p) => void handleSelectProvider(p)}
       />
@@ -260,6 +263,9 @@ export default function WhisperSetupView({
                   </span>
                   <Tag icon={<CheckCircleFilled />} color="success" style={{ margin: 0, fontSize: 11 }}>
                     开箱即用
+                  </Tag>
+                  <Tag color="purple" className="tabular-nums" style={{ margin: 0, fontSize: 11 }}>
+                    {transcribeRate} 积分 / 分钟
                   </Tag>
                 </Space>
                 <div style={{ fontSize: 12.5, color: "var(--dm-text-secondary)", marginTop: 3 }}>

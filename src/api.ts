@@ -12,6 +12,7 @@ export type Page =
   | "media-transcribe"
   | "media-local"
   | "list"
+  | "profile"
   | "settings";
 
 export interface Settings {
@@ -106,6 +107,7 @@ export interface UserProfile {
     level: number;
     expires_at?: string;
   };
+  credits?: number;
 }
 
 export class AuthRequiredError extends Error {
@@ -910,6 +912,7 @@ export async function fetchMe(): Promise<UserProfile> {
           role?: string;
           membership_plan_code?: string;
           membership_expires_at?: string;
+          credits?: number;
         };
       }
     | {
@@ -919,11 +922,13 @@ export async function fetchMe(): Promise<UserProfile> {
         role?: string;
         membership_plan_code?: string;
         membership_expires_at?: string;
+        credits?: number;
       }
   >("/auth/me", {}, true);
   const raw = "user" in meRes && meRes.user ? meRes.user : (meRes as UserProfile["user"] & {
     membership_plan_code?: string;
     membership_expires_at?: string;
+    credits?: number;
   });
   const planCode = (raw.membership_plan_code || "").trim();
   const isVip = Boolean(planCode && planCode.toLowerCase() !== "free");
@@ -940,6 +945,87 @@ export async function fetchMe(): Promise<UserProfile> {
       level: isVip ? 1 : 0,
       expires_at: raw.membership_expires_at || undefined,
     },
+    credits: typeof raw.credits === "number" ? raw.credits : undefined,
+  };
+}
+
+/** 查询云端语音转文本单价（积分/分钟），接口不可用时回落默认值 1 */
+export async function fetchTranscribeCreditRate(): Promise<number> {
+  try {
+    const rules = await apiSend<Array<{ type_key: string; credit_amount: number }>>(
+      "/auth/credit/rules",
+      {},
+      false,
+    );
+    if (Array.isArray(rules)) {
+      const found = rules.find((r) => r.type_key === "video_transcript_deduct");
+      if (found && Number.isFinite(Number(found.credit_amount))) {
+        return Math.max(0, Number(found.credit_amount));
+      }
+    }
+  } catch {
+    // ignore and use fallback
+  }
+  return 1;
+}
+
+export interface CreditTypeOption {
+  value: string;
+  label: string;
+}
+
+export interface CreditRecordItem {
+  id: number;
+  change_before: number;
+  change_after: number;
+  change_credit: number;
+  change_type: string;
+  change_reason: string;
+  source: string;
+  created_at: string;
+}
+
+export interface CreditRecordPage {
+  list: CreditRecordItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export async function fetchCreditTypes(): Promise<CreditTypeOption[]> {
+  try {
+    const list = await apiSend<CreditTypeOption[]>("/auth/credit/types", {}, false);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchCreditRecords(params: {
+  page?: number;
+  pageSize?: number;
+  changeType?: string;
+}): Promise<CreditRecordPage> {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 20;
+  const data = await apiSend<CreditRecordPage>(
+    "/auth/credit/record",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        page,
+        pageSize,
+        changeType: params.changeType ?? "",
+      }),
+    },
+    true,
+  );
+  return {
+    list: Array.isArray(data?.list) ? data.list : [],
+    total: Number(data?.total ?? 0),
+    page: Number(data?.page ?? page),
+    pageSize: Number(data?.pageSize ?? pageSize),
   };
 }
 
