@@ -41,7 +41,11 @@ export default function WhisperEngineCard({
             <div style={{ fontSize: 12, color: "var(--dm-text-secondary)", marginTop: 2 }}>
               {status.engineInstalled
                 ? `已就绪（${status.engineSource}）：${status.enginePath}`
-                : "零 Python 依赖，一键安装原生 whisper.cpp 推理引擎"}
+                : status.platform === "linux"
+                  ? "零 Python 依赖，一键自动编译安装本机原生 whisper-cli 推理引擎"
+                  : status.platform === "windows"
+                    ? "零 Python 依赖，一键下载解压 Windows 原生 whisper-cli.exe 推理引擎"
+                    : "零 Python 依赖，一键安装原生 whisper.cpp 推理引擎"}
             </div>
           </div>
         </div>

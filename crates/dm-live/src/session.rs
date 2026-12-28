@@ -218,6 +218,43 @@ impl RecordingSession {
         }
     }
 
+    /// 同步直播间运行中修改的「语音转文本」配置（如直播中切换为「边播边转」立即生效）。
+    pub fn sync_transcribe_mode(&mut self, desired_mode: &str) -> Option<String> {
+        let desired = normalize_transcribe_mode(desired_mode);
+        self.tr_mode = desired.to_string();
+
+        if desired == "realtime" {
+            if self.seg_recorder.is_none() && !self.stream_url.is_empty() {
+                if !self.has_enough_disk() {
+                    return Some(format!(
+                        "磁盘剩余空间不足 {} GB，无法开启边播边转",
+                        self.prefs.min_free_gb
+                    ));
+                }
+                match LiveRecorder::start_segmented_audio(
+                    &self.ffmpeg_path,
+                    &self.stream_url,
+                    &self.dl_dir,
+                    &self.anchor_label,
+                    self.platform.referer(),
+                ) {
+                    Ok(seg) => {
+                        self.seg_recorder = Some(seg);
+                    }
+                    Err(e) => {
+                        return Some(format!("开启边播边转失败：{e}"));
+                    }
+                }
+            }
+        } else if let Some(mut seg) = self.seg_recorder.take() {
+            seg.stop();
+            for seg_path in seg.collect_ready_segments(true) {
+                self.emit_record_ready(&seg_path, "realtime");
+            }
+        }
+        None
+    }
+
     pub fn is_recording(&self) -> bool {
         self.recorder.is_some()
     }

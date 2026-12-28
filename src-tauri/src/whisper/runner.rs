@@ -139,6 +139,39 @@ pub fn run_local_transcribe(
     emit_progress(app, task_id, 25);
 
     let mut cmd = build_hidden_command(&whisper_bin);
+    if let Some(parent) = whisper_bin.parent() {
+        cmd.current_dir(parent);
+        #[cfg(target_os = "linux")]
+        {
+            let existing = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+            let next = if existing.is_empty() {
+                parent.display().to_string()
+            } else {
+                format!("{}:{existing}", parent.display())
+            };
+            cmd.env("LD_LIBRARY_PATH", next);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let existing = std::env::var("DYLD_LIBRARY_PATH").unwrap_or_default();
+            let next = if existing.is_empty() {
+                parent.display().to_string()
+            } else {
+                format!("{}:{existing}", parent.display())
+            };
+            cmd.env("DYLD_LIBRARY_PATH", next);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let existing = std::env::var("PATH").unwrap_or_default();
+            let next = if existing.is_empty() {
+                parent.display().to_string()
+            } else {
+                format!("{};{existing}", parent.display())
+            };
+            cmd.env("PATH", next);
+        }
+    }
     cmd.arg("-m")
         .arg(&model_path)
         .arg("-f")

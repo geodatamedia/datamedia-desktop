@@ -134,7 +134,28 @@ pub(crate) fn find_homebrew() -> Option<PathBuf> {
             return Some(p);
         }
     }
+    #[cfg(target_os = "linux")]
+    {
+        for candidate in ["/home/linuxbrew/.linuxbrew/bin/brew"] {
+            let p = PathBuf::from(candidate);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        if let Some(p) = find_in_path("brew") {
+            return Some(p);
+        }
+    }
     None
+}
+
+#[cfg(unix)]
+pub(crate) fn find_cmake_and_compiler() -> Option<(PathBuf, PathBuf)> {
+    let cmake = find_in_path("cmake")?;
+    let compiler = find_in_path("c++")
+        .or_else(|| find_in_path("g++"))
+        .or_else(|| find_in_path("clang++"))?;
+    Some((cmake, compiler))
 }
 
 /// 查找已安装的 whisper-cli 路径与来源标识
@@ -187,6 +208,26 @@ pub fn resolve_whisper_binary(cfg: &WhisperConfig) -> Option<(PathBuf, String)> 
         }
     }
 
+    #[cfg(target_os = "linux")]
+    {
+        for candidate in [
+            "/usr/local/bin/whisper-cli",
+            "/usr/bin/whisper-cli",
+            "/home/linuxbrew/.linuxbrew/bin/whisper-cli",
+        ] {
+            let p = PathBuf::from(candidate);
+            if p.is_file() {
+                return Some((p, "系统环境".to_string()));
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            let p = PathBuf::from(home).join(".local/bin/whisper-cli");
+            if p.is_file() {
+                return Some((p, "用户目录".to_string()));
+            }
+        }
+    }
+
     let bin_name = if cfg!(windows) {
         "whisper-cli.exe"
     } else {
@@ -204,11 +245,24 @@ fn hardware_hint() -> String {
     {
         "macOS Intel · CPU 加速模式".to_string()
     }
-    #[cfg(target_os = "windows")]
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "Windows ARM64 · 本地离线推理".to_string()
+    }
+    #[cfg(all(target_os = "windows", not(target_arch = "aarch64")))]
     {
         "Windows x64 · 本地离线推理".to_string()
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        let arch = std::env::consts::ARCH;
+        if PathBuf::from("/dev/nvidia0").exists() {
+            format!("Linux {arch} · 检测到 NVIDIA GPU")
+        } else {
+            format!("Linux {arch} · 多线程 CPU 离线推理")
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         "本地 CPU 推理".to_string()
     }

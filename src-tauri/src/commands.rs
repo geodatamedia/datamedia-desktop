@@ -794,9 +794,10 @@ pub fn whisper_delete_model(filename: String) -> Result<crate::whisper::WhisperS
 #[tauri::command]
 pub async fn whisper_pick_binary() -> Result<Option<crate::whisper::WhisperStatus>, String> {
     let picked = tauri::async_runtime::spawn_blocking(|| {
-        rfd::FileDialog::new()
-            .set_title("选择 whisper-cli 可执行文件")
-            .pick_file()
+        let dialog = rfd::FileDialog::new().set_title("选择 whisper-cli 可执行文件");
+        #[cfg(windows)]
+        let dialog = dialog.add_filter("可执行文件", &["exe"]);
+        dialog.pick_file()
     })
     .await
     .map_err(|e| e.to_string())?;

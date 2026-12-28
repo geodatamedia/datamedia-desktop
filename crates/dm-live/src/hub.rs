@@ -1063,17 +1063,28 @@ impl LiveMonitorHub {
         }
     }
 
-    /// 同步手动「开录/停录」按钮并刷新实时录制时长与体积；返回 `false` 表示录制进程已退出。
+    /// 同步手动「开录/停录」按钮、动态「边播边转」配置并刷新实时录制时长与体积；返回 `false` 表示录制进程已退出。
     async fn sync_recording_controls(&self, room_key: &str, session: &mut RecordingSession) -> bool {
-        let manual_req = {
+        let (manual_req, desired_tr_mode) = {
             let mut guard = self.runtimes.write().await;
-            guard
+            let req = guard
                 .get_mut(room_key)
-                .and_then(|rt| rt.manual_record_override.take())
+                .and_then(|rt| rt.manual_record_override.take());
+            let tr = guard
+                .get(room_key)
+                .map(|rt| rt.row.transcribe_mode.clone())
+                .unwrap_or_default();
+            (req, tr)
         };
         if let Some(req_mode) = manual_req {
             let delta = session.apply_manual_toggle(&req_mode);
             self.apply_recording_delta(room_key, delta, false).await;
+        }
+        if let Some(warn) = session.sync_transcribe_mode(&desired_tr_mode) {
+            let mut guard = self.runtimes.write().await;
+            if let Some(rt) = guard.get_mut(room_key) {
+                rt.error = Some(warn);
+            }
         }
         match session.poll_telemetry() {
             Ok(Some((dur_sec, bytes))) => {

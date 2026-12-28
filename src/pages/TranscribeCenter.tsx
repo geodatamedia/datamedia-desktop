@@ -11,8 +11,8 @@ import {
   SettingOutlined,
 } from "@ant-design/icons";
 import {
-  Alert,
   App as AntApp,
+  Badge,
   Button,
   Empty,
   Input,
@@ -31,6 +31,7 @@ import {
   pickMediaFile,
   transcribeExportText,
   whisperGetStatus,
+  whisperSaveConfig,
   type TranscribeTaskRow,
   type WhisperStatus,
 } from "../api";
@@ -54,7 +55,7 @@ export default function TranscribeCenter({
   active: boolean;
   onOpenEngineSettings: () => void;
 }) {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
 
   const [tasks, setTasks] = useState<TranscribeTaskRow[]>([]);
   const [whisperStatus, setWhisperStatus] = useState<WhisperStatus | null>(null);
@@ -116,7 +117,7 @@ export default function TranscribeCenter({
     setPreviewTimestamps(initialTimestamps);
   };
 
-  const handlePickLocal = async () => {
+  const pickAndEnqueueLocal = async () => {
     try {
       const picked = await pickMediaFile(["mp4", "mov", "mkv", "mp3", "m4a", "wav", "flac", "aac"]);
       if (!picked) return;
@@ -127,6 +128,33 @@ export default function TranscribeCenter({
     } catch (e) {
       message.error(errorText(e));
     }
+  };
+
+  const handlePickLocal = async () => {
+    if (whisperStatus?.config.provider === "local" && !whisperStatus.ready) {
+      modal.confirm({
+        title: "本地 Whisper 尚未完成安装",
+        content: "请先完成本地引擎与模型安装，或临时切换为 DataMedia 官方云端转录。",
+        okText: "前往安装",
+        cancelText: "改用官方云端",
+        onOk: () => onOpenEngineSettings(),
+        onCancel: async () => {
+          try {
+            const updated = await whisperSaveConfig({
+              ...whisperStatus.config,
+              provider: "cloud",
+            });
+            setWhisperStatus(updated);
+            message.success("已切换为 DataMedia 官方云端转录");
+            await pickAndEnqueueLocal();
+          } catch (e) {
+            message.error(errorText(e));
+          }
+        },
+      });
+      return;
+    }
+    await pickAndEnqueueLocal();
   };
 
   const handleCopy = async (text: string) => {
@@ -172,6 +200,12 @@ export default function TranscribeCenter({
   };
 
   const isLocalEngine = whisperStatus?.config.provider === "local";
+  const localReady = Boolean(whisperStatus?.ready);
+  const engineTooltip = isLocalEngine
+    ? localReady
+      ? "当前使用本地 Whisper 离线转录（已就绪），点击可管理模型或切换引擎"
+      : "本地 Whisper 尚未完成安装，点击前往设置"
+    : "当前使用 DataMedia 官方云端转录，点击可切换本地引擎";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -183,13 +217,26 @@ export default function TranscribeCenter({
           </p>
         </div>
         <Space wrap>
-          <Button
-            icon={isLocalEngine ? <DesktopOutlined /> : <CloudOutlined />}
-            onClick={onOpenEngineSettings}
-          >
-            {isLocalEngine ? "本地 Whisper" : "官方云端"}
-            <SettingOutlined style={{ marginLeft: 4, opacity: 0.6 }} />
-          </Button>
+          <Tooltip title={engineTooltip}>
+            <Button
+              icon={isLocalEngine ? <DesktopOutlined /> : <CloudOutlined />}
+              onClick={onOpenEngineSettings}
+            >
+              <Space size={6}>
+                <span>
+                  {isLocalEngine
+                    ? localReady
+                      ? "本地 Whisper"
+                      : "本地 Whisper · 待安装"
+                    : "官方云端"}
+                </span>
+                {isLocalEngine ? (
+                  <Badge status={localReady ? "success" : "warning"} />
+                ) : null}
+                <SettingOutlined style={{ opacity: 0.55 }} />
+              </Space>
+            </Button>
+          </Tooltip>
           {selectedCompleted.length > 0 ? (
             <Button type="primary" icon={<DownloadOutlined />} onClick={() => void handleMergeExport()}>
               合并导出已选 ({selectedCompleted.length})
@@ -213,19 +260,6 @@ export default function TranscribeCenter({
           </Button>
         </Space>
       </div>
-
-      {isLocalEngine && !whisperStatus?.ready ? (
-        <Alert
-          type="warning"
-          showIcon
-          title="当前已选择「本地 Whisper 转录」，但尚未完成引擎或模型安装"
-          action={
-            <Button size="small" type="primary" onClick={onOpenEngineSettings}>
-              前往设置安装
-            </Button>
-          }
-        />
-      ) : null}
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
         <Segmented
