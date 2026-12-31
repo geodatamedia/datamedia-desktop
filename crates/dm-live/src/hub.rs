@@ -17,7 +17,7 @@ use crate::douyin::{
     LiveError, ResolvedRoom, DEFAULT_UA,
 };
 use crate::platforms::{resolve_platform_room, Platform};
-use crate::session::{RecordingSession, RecordingStateDelta};
+use crate::session::{RealtimeAsrHandler, RecordingSession, RecordingStateDelta};
 
 pub type SignFuture<'a> = Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
 
@@ -216,6 +216,7 @@ pub struct LiveMonitorHub {
     signer: Arc<RwLock<Option<Arc<dyn WsSigner>>>>,
     global_cookie: Arc<RwLock<String>>,
     ffmpeg_path: Arc<RwLock<PathBuf>>,
+    realtime_asr: Arc<RwLock<Option<Arc<dyn RealtimeAsrHandler>>>>,
     ramp_sem: Arc<Semaphore>,
     writer_tx: mpsc::Sender<NewLiveEvent>,
     ui_tx: mpsc::UnboundedSender<LiveHubEvent>,
@@ -240,6 +241,7 @@ impl LiveMonitorHub {
             signer: Arc::new(RwLock::new(None)),
             global_cookie: Arc::new(RwLock::new(String::new())),
             ffmpeg_path: Arc::new(RwLock::new(PathBuf::from("ffmpeg"))),
+            realtime_asr: Arc::new(RwLock::new(None)),
             ramp_sem: Arc::new(Semaphore::new(4)),
             writer_tx,
             ui_tx,
@@ -346,6 +348,11 @@ impl LiveMonitorHub {
     pub async fn set_ffmpeg_path(&self, path: PathBuf) {
         let mut guard = self.ffmpeg_path.write().await;
         *guard = path;
+    }
+
+    pub async fn set_realtime_asr_handler(&self, handler: Arc<dyn RealtimeAsrHandler>) {
+        let mut guard = self.realtime_asr.write().await;
+        *guard = Some(handler);
     }
 
     pub async fn set_global_cookie(&self, cookie: String) {
@@ -719,13 +726,24 @@ impl LiveMonitorHub {
                 continue;
             }
 
-            // 非弹幕推送平台（B站 / 快手 / 虎牙 / 小红书 / TikTok）：
+            // 非弹幕推送平台（快手 / 虎牙 / 小红书 / TikTok）：
             // 直接进入统一开播值守与录制会话
-            if !Platform::parse(&row.platform).supports_danmaku() {
+            let platform = Platform::parse(&row.platform);
+            if !platform.supports_danmaku() {
                 backoff_secs = 3;
                 self.run_polling_live_session(&room_key, &row, &room).await;
                 let jitter = crate::random_range_u64(2, 8);
                 tokio::time::sleep(Duration::from_secs(10 + jitter)).await;
+                continue;
+            }
+
+            // B站直播：接入 B站 WebSocket 实时弹幕/礼物 + 录制/实时字幕
+            if platform == Platform::Bilibili {
+                backoff_secs = 3;
+                self.run_bilibili_live_session(&room_key, &row, &room, &row.cookie)
+                    .await;
+                let jitter = crate::random_range_u64(2, 6);
+                tokio::time::sleep(Duration::from_secs(8 + jitter)).await;
                 continue;
             }
 
@@ -797,6 +815,7 @@ impl LiveMonitorHub {
 
             let ffmpeg = self.ffmpeg_path.read().await.clone();
             let dl_dir = self.effective_record_base_dir();
+            let realtime_asr = self.realtime_asr.read().await.clone();
             let (mut rec_session, init_delta) = RecordingSession::start(
                 self.db.clone(),
                 self.ui_tx.clone(),
@@ -805,6 +824,7 @@ impl LiveMonitorHub {
                 &room,
                 ffmpeg,
                 dl_dir,
+                realtime_asr,
             );
             self.apply_recording_delta(&room_key, init_delta, true).await;
 
@@ -947,7 +967,148 @@ impl LiveMonitorHub {
         }
     }
 
-    /// 非弹幕推送平台（B站 / 快手 / 虎牙 / 小红书 / TikTok）统一开播值守与录制会话。
+    /// B站直播：WebSocket 实时弹幕/礼物/醒目留言/大航海 + 录制/实时字幕；
+    /// 若弹幕 WS 暂时连接失败，自动降级为轮询值守会话，保证录制与实时字幕不中断。
+    async fn run_bilibili_live_session(
+        &self,
+        room_key: &str,
+        row: &LiveRoomRow,
+        room: &ResolvedRoom,
+        custom_cookie: &str,
+    ) {
+        self.set_room_status(room_key, "connecting", None).await;
+        let proxy = self.resolve_proxy();
+        let Ok(client) = build_http_client(proxy.as_deref()) else {
+            self.run_polling_live_session(room_key, row, room).await;
+            return;
+        };
+        let Ok(server) =
+            crate::platforms::bilibili::fetch_danmu_server(&client, &room.room_id, custom_cookie)
+                .await
+        else {
+            self.run_polling_live_session(room_key, row, room).await;
+            return;
+        };
+
+        let headers = [
+            ("User-Agent", DEFAULT_UA),
+            ("Origin", "https://live.bilibili.com"),
+        ];
+        let ws = match WsClient::connect(&server.ws_url, &headers, proxy.as_deref()).await {
+            Ok(c) => c,
+            Err(_) => {
+                self.run_polling_live_session(room_key, row, room).await;
+                return;
+            }
+        };
+
+        let (mut ws_reader, mut ws_writer) = ws.split();
+        let auth_pkt = crate::platforms::bilibili::encode_auth_packet(&server);
+        if ws_writer.send_binary(&auth_pkt).await.is_err() {
+            self.run_polling_live_session(room_key, row, room).await;
+            return;
+        }
+
+        self.set_room_status(room_key, "live", None).await;
+        let ffmpeg = self.ffmpeg_path.read().await.clone();
+        let dl_dir = self.effective_record_base_dir();
+        let realtime_asr = self.realtime_asr.read().await.clone();
+        let (mut rec_session, init_delta) = RecordingSession::start(
+            self.db.clone(),
+            self.ui_tx.clone(),
+            room_key.to_string(),
+            row,
+            room,
+            ffmpeg,
+            dl_dir,
+            realtime_asr,
+        );
+        self.apply_recording_delta(room_key, init_delta, true).await;
+
+        let (frame_tx, mut frame_rx) = mpsc::channel::<Result<WsFrame, crate::ws::WsError>>(256);
+        let reader_task = tokio::spawn(async move {
+            loop {
+                let res = ws_reader.next_frame().await;
+                let is_end = matches!(res, Ok(WsFrame::Close) | Err(_));
+                if frame_tx.send(res).await.is_err() || is_end {
+                    break;
+                }
+            }
+        });
+
+        let mut hb_interval = tokio::time::interval(Duration::from_secs(30));
+        let mut maint_interval = tokio::time::interval(Duration::from_secs(3));
+        let mut pending_gifts: HashMap<(String, u64, u64), PendingGift> = HashMap::new();
+        let mut recent_badge_gifts: HashMap<String, Instant> = HashMap::new();
+        let mut stream_ended = false;
+
+        loop {
+            tokio::select! {
+                _ = hb_interval.tick() => {
+                    let hb = crate::platforms::bilibili::encode_heartbeat_packet();
+                    if ws_writer.send_binary(&hb).await.is_err() {
+                        break;
+                    }
+                }
+                _ = maint_interval.tick() => {
+                    if let Some(warn) = rec_session.tick_maintenance() {
+                        let mut guard = self.runtimes.write().await;
+                        if let Some(rt) = guard.get_mut(room_key) {
+                            rt.recording = rec_session.is_recording();
+                            rt.error = Some(warn);
+                        }
+                    }
+                    self.sync_recording_controls(room_key, &mut rec_session).await;
+                }
+                maybe_frame = frame_rx.recv() => {
+                    let Some(frame_res) = maybe_frame else {
+                        break;
+                    };
+                    match frame_res {
+                        Ok(WsFrame::Binary(bytes)) => {
+                            let msgs = crate::platforms::bilibili::decode_packets(&bytes);
+                            for decoded in msgs {
+                                if matches!(decoded, DecodedLiveMessage::Control { status: 3 }) {
+                                    stream_ended = true;
+                                    break;
+                                }
+                                self.handle_decoded_message(
+                                    room_key,
+                                    decoded,
+                                    &mut pending_gifts,
+                                    &mut recent_badge_gifts,
+                                )
+                                .await;
+                            }
+                            if stream_ended {
+                                let _ = ws_writer.send_close().await;
+                                break;
+                            }
+                        }
+                        Ok(WsFrame::Ping(data)) => {
+                            let _ = ws_writer.send_pong(&data).await;
+                        }
+                        Ok(WsFrame::Close) | Err(_) => {
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        reader_task.abort();
+        let last_path = rec_session.finish(stream_ended);
+        self.clear_recording_runtime(room_key, last_path).await;
+        self.flush_expired_gifts(room_key, &mut pending_gifts, &mut recent_badge_gifts, true)
+            .await;
+
+        if stream_ended {
+            self.set_room_status(room_key, "offline", None).await;
+        }
+    }
+
+    /// 非弹幕推送平台（快手 / 虎牙 / 小红书 / TikTok）统一开播值守与录制会话。
     async fn run_polling_live_session(
         &self,
         room_key: &str,
@@ -957,6 +1118,7 @@ impl LiveMonitorHub {
         self.set_room_status(room_key, "live", None).await;
         let ffmpeg = self.ffmpeg_path.read().await.clone();
         let dl_dir = self.effective_record_base_dir();
+        let realtime_asr = self.realtime_asr.read().await.clone();
         let (mut rec_session, init_delta) = RecordingSession::start(
             self.db.clone(),
             self.ui_tx.clone(),
@@ -965,6 +1127,7 @@ impl LiveMonitorHub {
             room,
             ffmpeg,
             dl_dir,
+            realtime_asr,
         );
         self.apply_recording_delta(room_key, init_delta, true).await;
 

@@ -1,5 +1,11 @@
-import { CloudDownloadOutlined, CopyOutlined, FolderOpenOutlined, SaveOutlined, SettingOutlined, SoundOutlined, SyncOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Flex, Form, Input, Radio, Segmented, Space, Spin, Tag } from "antd";
+import {
+  CloudDownloadOutlined,
+  CopyOutlined,
+  FolderOpenOutlined,
+  SaveOutlined,
+  SyncOutlined,
+} from "@ant-design/icons";
+import { Alert, App, Button, Flex, Form, Input, Radio, Space, Spin, Tag } from "antd";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -19,7 +25,7 @@ import { trackEvent } from "../telemetry";
 import type { AvailableUpdate } from "../updater";
 import WhisperSetupView from "./transcribe/WhisperSetupView";
 
-export type SettingsTab = "general" | "transcribe";
+export type SettingsTab = "general" | "transcribe" | "network" | "about";
 
 export default function Settings({
   version,
@@ -31,7 +37,6 @@ export default function Settings({
   authRevision,
   profile,
   activeTab,
-  onTabChange,
   onCheck,
   onOpenUpdate,
   onOpenLogin,
@@ -46,7 +51,7 @@ export default function Settings({
   authRevision: number;
   profile: UserProfile | null;
   activeTab: SettingsTab;
-  onTabChange: (tab: SettingsTab) => void;
+  onTabChange?: (tab: SettingsTab) => void;
   onCheck: () => void;
   onOpenUpdate: () => void;
   onOpenLogin: () => void;
@@ -161,45 +166,26 @@ export default function Settings({
     }
   }
 
+  const PAGE_HEADER_META: Record<SettingsTab, { title: string; subtitle: string }> = {
+    general: { title: "基础设置", subtitle: "管理本地下载存储目录、数据路径与账号登录状态。" },
+    transcribe: { title: "语音模型", subtitle: "选择离线或云端语音转文本引擎，一键下载和管理轻量/高精度模型。" },
+    network: { title: "网络代理", subtitle: "配置片源请求、直播监控、模型下载与视频下载所使用的代理方式。" },
+    about: { title: "软件更新", subtitle: "查看当前客户端版本、检查新版本与更新说明。" },
+  };
+  const headerMeta = PAGE_HEADER_META[activeTab];
+
   return (
     <Form layout="vertical" onFinish={() => void save()} requiredMark={false} className="dm-settings-form">
       <div className="dm-page-header">
         <div>
-          <h1 className="dm-page-title">设置</h1>
-          <p className="dm-page-subtitle">管理本地存储目录、转录引擎、代理配置与软件更新。</p>
+          <h1 className="dm-page-title">{headerMeta.title}</h1>
+          <p className="dm-page-subtitle">{headerMeta.subtitle}</p>
         </div>
-        {activeTab === "general" ? (
+        {activeTab === "general" || activeTab === "network" ? (
           <Button type="primary" size="large" icon={<SaveOutlined />} htmlType="submit" loading={busy}>
             保存设置
           </Button>
         ) : null}
-      </div>
-
-      <div>
-        <Segmented
-          value={activeTab}
-          onChange={(v) => onTabChange(v as SettingsTab)}
-          options={[
-            {
-              value: "general",
-              label: (
-                <Space size={6}>
-                  <SettingOutlined />
-                  <span>常规设置</span>
-                </Space>
-              ),
-            },
-            {
-              value: "transcribe",
-              label: (
-                <Space size={6}>
-                  <SoundOutlined />
-                  <span>转录引擎</span>
-                </Space>
-              ),
-            },
-          ]}
-        />
       </div>
 
       {activeTab === "transcribe" ? (
@@ -210,6 +196,131 @@ export default function Settings({
           onStatusChange={setWhisperStatus}
           onRetryLoad={() => void loadWhisperStatus()}
         />
+      ) : activeTab === "network" ? (
+        <>
+          {error ? <Alert type="error" showIcon title={error} /> : null}
+          <section className="dm-card" style={{ maxWidth: 680 }}>
+            <Flex align="flex-start" justify="space-between" gap={12} wrap>
+              <div>
+                <h2 className="dm-settings-card-title">网络代理</h2>
+                <p className="dm-settings-card-desc">配置片源请求、直播监控、模型下载与视频下载所使用的代理方式。</p>
+              </div>
+              <Tag color={form.effectiveProxy ? "processing" : "default"} style={{ margin: 0 }}>
+                当前生效：{form.effectiveProxy || "直连"}
+              </Tag>
+            </Flex>
+
+            <Form.Item label="代理模式" style={{ marginBottom: form.proxyMode === "manual" ? 16 : 0 }}>
+              <Radio.Group
+                optionType="button"
+                value={form.proxyMode}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "none" || value === "system" || value === "manual") patch({ proxyMode: value });
+                }}
+              >
+                <Radio value="none">直连</Radio>
+                <Radio value="system">跟随系统代理</Radio>
+                <Radio value="manual">手动配置</Radio>
+              </Radio.Group>
+            </Form.Item>
+
+            {form.proxyMode === "manual" ? (
+              <div
+                style={{
+                  padding: 16,
+                  borderRadius: 12,
+                  background: "var(--dm-surface-elevated)",
+                  border: "1px solid var(--dm-border)",
+                }}
+              >
+                <Form.Item label="协议">
+                  <Radio.Group
+                    optionType="button"
+                    value={form.proxyType}
+                    onChange={(event) => patch({ proxyType: event.target.value === "socks5" ? "socks5" : "http" })}
+                  >
+                    <Radio value="http">HTTP</Radio>
+                    <Radio value="socks5">SOCKS5</Radio>
+                  </Radio.Group>
+                </Form.Item>
+
+                <div className="dm-two-col">
+                  <Form.Item label="主机地址">
+                    <Input
+                      value={form.proxyHost}
+                      placeholder="127.0.0.1"
+                      onChange={(event) => patch({ proxyHost: event.target.value })}
+                    />
+                  </Form.Item>
+                  <Form.Item label="端口">
+                    <Input
+                      value={form.proxyPort}
+                      placeholder="7890"
+                      inputMode="numeric"
+                      onChange={(event) => patch({ proxyPort: event.target.value })}
+                    />
+                  </Form.Item>
+                </div>
+
+                <div className="dm-two-col">
+                  <Form.Item label="用户名（可选）" style={{ marginBottom: 0 }}>
+                    <Input
+                      value={form.proxyUsername}
+                      onChange={(event) => patch({ proxyUsername: event.target.value })}
+                    />
+                  </Form.Item>
+                  <Form.Item label="密码（可选）" style={{ marginBottom: 0 }}>
+                    <Input.Password
+                      value={form.proxyPassword}
+                      onChange={(event) => patch({ proxyPassword: event.target.value })}
+                    />
+                  </Form.Item>
+                </div>
+              </div>
+            ) : null}
+          </section>
+        </>
+      ) : activeTab === "about" ? (
+        <section className="dm-card" style={{ maxWidth: 680 }}>
+          <h2 className="dm-settings-card-title">软件更新</h2>
+          <p className="dm-settings-card-desc">
+            启动后会自动检查新版本。发现更新时弹出说明；同一版本点过「稍后提醒」后，下次启动不再打扰。
+          </p>
+          <Flex align="center" justify="space-between" gap={12} wrap>
+            <Flex align="baseline" gap={8} wrap style={{ fontSize: 13, color: "var(--dm-text)" }}>
+              <span>
+                当前版本 <span className="tabular-nums">{versionLabel(version)}</span>
+              </span>
+              <span style={{ color: available ? "var(--dm-accent)" : "var(--dm-text-secondary)" }}>
+                {checking
+                  ? "正在检查…"
+                  : available
+                    ? `可更新到 ${versionLabel(available.version)}`
+                    : checked
+                      ? "当前已是最新版本"
+                      : "尚未检查"}
+              </span>
+            </Flex>
+            <Space>
+              <Button icon={<SyncOutlined />} onClick={onCheck} loading={checking} disabled={installing}>
+                检查更新
+              </Button>
+              {available ? (
+                <Button type="primary" icon={<CloudDownloadOutlined />} onClick={onOpenUpdate} disabled={installing}>
+                  查看更新
+                </Button>
+              ) : null}
+            </Space>
+          </Flex>
+          {available ? (
+            <div style={{ marginTop: 14 }}>
+              <div style={{ marginBottom: 8, fontSize: 13, fontWeight: 600, color: "var(--dm-text)" }}>更新日志</div>
+              <div className="dm-update-notes">{available.notes || "这个版本没有附带更新说明。"}</div>
+            </div>
+          ) : null}
+          {checkError ? <Alert style={{ marginTop: 14 }} type="error" showIcon title={checkError} /> : null}
+        </section>
       ) : (
         <>
           {error ? <Alert type="error" showIcon title={error} /> : null}
@@ -306,88 +417,6 @@ export default function Settings({
               </Flex>
             </div>
           </section>
-
-          <section className="dm-card">
-            <Flex align="flex-start" justify="space-between" gap={12} wrap>
-              <div>
-                <h2 className="dm-settings-card-title">网络代理</h2>
-                <p className="dm-settings-card-desc">配置片源请求与下载所使用的代理方式。</p>
-              </div>
-              <Tag color={form.effectiveProxy ? "processing" : "default"} style={{ margin: 0 }}>
-                当前生效：{form.effectiveProxy || "直连"}
-              </Tag>
-            </Flex>
-
-            <Form.Item label="代理模式" style={{ marginBottom: form.proxyMode === "manual" ? 16 : 0 }}>
-              <Radio.Group
-                optionType="button"
-                value={form.proxyMode}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (value === "none" || value === "system" || value === "manual") patch({ proxyMode: value });
-                }}
-              >
-                <Radio value="none">直连</Radio>
-                <Radio value="system">跟随系统代理</Radio>
-                <Radio value="manual">手动配置</Radio>
-              </Radio.Group>
-            </Form.Item>
-
-            {form.proxyMode === "manual" ? (
-              <div
-                style={{
-                  padding: 16,
-                  borderRadius: 12,
-                  background: "var(--dm-surface-elevated)",
-                  border: "1px solid var(--dm-border)",
-                }}
-              >
-                <Form.Item label="协议">
-                  <Radio.Group
-                    optionType="button"
-                    value={form.proxyType}
-                    onChange={(event) => patch({ proxyType: event.target.value === "socks5" ? "socks5" : "http" })}
-                  >
-                    <Radio value="http">HTTP</Radio>
-                    <Radio value="socks5">SOCKS5</Radio>
-                  </Radio.Group>
-                </Form.Item>
-
-                <div className="dm-two-col">
-                  <Form.Item label="主机地址">
-                    <Input
-                      value={form.proxyHost}
-                      placeholder="127.0.0.1"
-                      onChange={(event) => patch({ proxyHost: event.target.value })}
-                    />
-                  </Form.Item>
-                  <Form.Item label="端口">
-                    <Input
-                      value={form.proxyPort}
-                      placeholder="7890"
-                      inputMode="numeric"
-                      onChange={(event) => patch({ proxyPort: event.target.value })}
-                    />
-                  </Form.Item>
-                </div>
-
-                <div className="dm-two-col">
-                  <Form.Item label="用户名（可选）" style={{ marginBottom: 0 }}>
-                    <Input
-                      value={form.proxyUsername}
-                      onChange={(event) => patch({ proxyUsername: event.target.value })}
-                    />
-                  </Form.Item>
-                  <Form.Item label="密码（可选）" style={{ marginBottom: 0 }}>
-                    <Input.Password
-                      value={form.proxyPassword}
-                      onChange={(event) => patch({ proxyPassword: event.target.value })}
-                    />
-                  </Form.Item>
-                </div>
-              </div>
-            ) : null}
-          </section>
         </div>
 
         <div className="dm-settings-col">
@@ -459,7 +488,7 @@ export default function Settings({
                   云端转录计费标准
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--dm-text-secondary)", marginTop: 2 }}>
-                  按分钟计费，不足 1 分钟按 1 分钟计 · 可在「转录引擎」切换本地 Whisper 免费离线转录
+                  按分钟计费，不足 1 分钟按 1 分钟计 · 可在「语音模型」切换 TinyASR / Whisper 免费离线转录
                 </div>
               </div>
               <Space size={10} wrap>
@@ -478,46 +507,6 @@ export default function Settings({
                 ) : null}
               </Space>
             </div>
-          </section>
-
-          <section className="dm-card">
-            <h2 className="dm-settings-card-title">软件更新</h2>
-            <p className="dm-settings-card-desc">
-              启动后会自动检查新版本。发现更新时弹出说明；同一版本点过「稍后提醒」后，下次启动不再打扰。
-            </p>
-            <Flex align="center" justify="space-between" gap={12} wrap>
-              <Flex align="baseline" gap={8} wrap style={{ fontSize: 13, color: "var(--dm-text)" }}>
-                <span>
-                  当前版本 <span className="tabular-nums">{versionLabel(version)}</span>
-                </span>
-                <span style={{ color: available ? "var(--dm-accent)" : "var(--dm-text-secondary)" }}>
-                  {checking
-                    ? "正在检查…"
-                    : available
-                      ? `可更新到 ${versionLabel(available.version)}`
-                      : checked
-                        ? "当前已是最新版本"
-                        : "尚未检查"}
-                </span>
-              </Flex>
-              <Space>
-                <Button icon={<SyncOutlined />} onClick={onCheck} loading={checking} disabled={installing}>
-                  检查更新
-                </Button>
-                {available ? (
-                  <Button type="primary" icon={<CloudDownloadOutlined />} onClick={onOpenUpdate} disabled={installing}>
-                    查看更新
-                  </Button>
-                ) : null}
-              </Space>
-            </Flex>
-            {available ? (
-              <div style={{ marginTop: 14 }}>
-                <div style={{ marginBottom: 8, fontSize: 13, fontWeight: 600, color: "var(--dm-text)" }}>更新日志</div>
-                <div className="dm-update-notes">{available.notes || "这个版本没有附带更新说明。"}</div>
-              </div>
-            ) : null}
-            {checkError ? <Alert style={{ marginTop: 14 }} type="error" showIcon title={checkError} /> : null}
           </section>
         </div>
       </div>

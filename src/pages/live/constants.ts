@@ -16,7 +16,7 @@ export const QUALITY_META: Record<string, string> = {
 
 export const PLATFORM_META: Record<string, { label: string; color: string }> = {
   douyin: { label: "抖音", color: "default" },
-  // bilibili: { label: "B站", color: "magenta" },
+  bilibili: { label: "B站", color: "magenta" },
   // kuaishou: { label: "快手", color: "orange" },
   // huya: { label: "虎牙", color: "gold" },
   // xiaohongshu: { label: "小红书", color: "red" },

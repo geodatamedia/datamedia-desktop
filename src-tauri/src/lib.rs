@@ -3,6 +3,7 @@ mod google_auth;
 mod live_signer;
 mod media;
 mod merge;
+mod tinyasr;
 mod whisper;
 
 use std::sync::Arc;
@@ -25,26 +26,36 @@ pub fn run() {
     }));
     let google_auth_state = Arc::new(google_auth::GoogleAuthState::default());
     let whisper_state = Arc::new(whisper::WhisperManagerState::default());
+    let tinyasr_state = Arc::new(tinyasr::TinyAsrManagerState::default());
     let (live_hub, mut live_events) =
         tauri::async_runtime::block_on(async { LiveMonitorHub::new(db.clone()) });
     let live_hub_setup = live_hub.clone();
+    let db_for_live_asr = db.clone();
+    let tinyasr_for_live = tinyasr_state.clone();
     tauri::Builder::default()
         .manage(db)
         .manage(hub)
         .manage(live_hub)
         .manage(google_auth_state)
         .manage(whisper_state)
+        .manage(tinyasr_state)
         .setup(move |app| {
             let signer = Arc::new(live_signer::TauriLiveSigner::new(
                 app.handle().clone(),
                 live_hub_setup.clone(),
             ));
             app.manage(Arc::clone(&signer));
+            let live_asr_handler = Arc::new(tinyasr::TinyAsrLiveHandler::new(
+                app.handle().clone(),
+                db_for_live_asr.clone(),
+                tinyasr_for_live.clone(),
+            ));
             let hub_for_signer = live_hub_setup.clone();
             let ffmpeg_bin = merge::resolve_ffmpeg();
             tauri::async_runtime::spawn(async move {
                 hub_for_signer.set_signer(signer).await;
                 hub_for_signer.set_ffmpeg_path(ffmpeg_bin).await;
+                hub_for_signer.set_realtime_asr_handler(live_asr_handler).await;
             });
             let has_updater_pubkey = app
                 .config()
@@ -169,6 +180,14 @@ pub fn run() {
             commands::whisper_pick_binary,
             commands::whisper_import_model,
             commands::transcribe_local_whisper,
+            commands::tinyasr_get_status,
+            commands::tinyasr_save_config,
+            commands::tinyasr_download_model,
+            commands::tinyasr_cancel_download,
+            commands::tinyasr_delete_model,
+            commands::tinyasr_import_model,
+            commands::transcribe_local_tinyasr,
+            commands::tinyasr_get_live_captions,
         ])
         .run(tauri::generate_context!())
         .expect("启动 DataMedia 失败");

@@ -3,9 +3,11 @@ import {
   AppstoreOutlined,
   AudioOutlined,
   ControlOutlined,
+  CopyOutlined,
   DeleteOutlined,
   DownloadOutlined,
   EyeOutlined,
+  FileTextOutlined,
   GiftOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
@@ -14,6 +16,7 @@ import {
   SettingOutlined,
   StopOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
   UnorderedListOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
@@ -58,16 +61,25 @@ import {
   liveStopRoom,
   liveToggleRecording,
   liveUpdateRoomRules,
+  onLiveAsrCaption,
   onLiveEvent,
   onLiveSnapshot,
   revealPath,
+  tinyasrGetLiveCaptions,
+  tinyasrGetStatus,
+  transcribeExportText,
+  whisperGetStatus,
   type DouyinAccount,
+  type LiveAsrCaptionEvent,
+  type LiveAsrSegment,
   type LiveDashboardSnapshot,
   type LiveEventRow,
   type LiveRecordPrefs,
   type LiveRecordingRow,
   type LiveRoomSnapshot,
   type Page,
+  type TinyAsrStatus,
+  type WhisperStatus,
 } from "../api";
 import { errorText, formatBytes } from "../format";
 import { transcribeQueue } from "../lib/transcribeQueue";
@@ -87,9 +99,11 @@ import RoomCard from "./live/RoomCard";
 export default function LiveMonitor({
   active,
   onNavigate,
+  onOpenEngineSettings,
 }: {
   active: boolean;
   onNavigate: (next: Page) => void;
+  onOpenEngineSettings?: () => void;
 }) {
   const { message } = AntApp.useApp();
 
@@ -145,11 +159,16 @@ export default function LiveMonitor({
   const [editMinDiamond, setEditMinDiamond] = useState<number>(0);
   const [savingRules, setSavingRules] = useState(false);
 
-  // 单间动态抽屉
+  // 单间动态抽屉 & 实时字幕状态
   const [focusedRoomId, setFocusedRoomId] = useState<string | null>(null);
   const [eventTab, setEventTab] = useState<string>("all");
   const [events, setEvents] = useState<LiveEventRow[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
+  const [liveCaptions, setLiveCaptions] = useState<Record<string, LiveAsrCaptionEvent>>({});
+  const [asrProvider, setAsrProvider] = useState<string>("cloud");
+  const [tinyasrReady, setTinyasrReady] = useState<boolean>(false);
+  const [enablingRealtime, setEnablingRealtime] = useState<boolean>(false);
+  const captionEndRef = useRef<HTMLDivElement | null>(null);
   const focusedRoomIdRef = useRef<string | null>(null);
   const eventTabRef = useRef<string>("all");
   const eventSeqRef = useRef<number>(1);
@@ -191,7 +210,25 @@ export default function LiveMonitor({
     void loadRecordings();
     let unlistenSnap: (() => void) | undefined;
     let unlistenEv: (() => void) | undefined;
+    let unlistenCaption: (() => void) | undefined;
     let cancelled = false;
+
+    void tinyasrGetLiveCaptions()
+      .then((list) => {
+        if (cancelled) return;
+        const map: Record<string, LiveAsrCaptionEvent> = {};
+        for (const item of list) map[item.roomKey] = item;
+        setLiveCaptions(map);
+      })
+      .catch(() => {});
+
+    void onLiveAsrCaption((cap) => {
+      if (cancelled) return;
+      setLiveCaptions((prev) => ({ ...prev, [cap.roomKey]: cap }));
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenCaption = fn;
+    });
 
     void onLiveSnapshot((snap) => {
       if (!cancelled) setDashboard(snap);
@@ -241,6 +278,7 @@ export default function LiveMonitor({
       cancelled = true;
       unlistenSnap?.();
       unlistenEv?.();
+      unlistenCaption?.();
     };
   }, [loadDashboard, loadRecordings, message]);
 
@@ -269,18 +307,55 @@ export default function LiveMonitor({
     if (!isDesktop) return;
     void liveFocusRoom(focusedRoomId);
     if (focusedRoomId) {
-      void loadRoomEvents(focusedRoomId, eventTab);
+      if (eventTab !== "caption") {
+        void loadRoomEvents(focusedRoomId, eventTab);
+      }
     } else {
       setEvents([]);
     }
   }, [focusedRoomId, eventTab, loadRoomEvents]);
 
+  const focusedCaption = focusedRoomId ? liveCaptions[focusedRoomId] : undefined;
+  const captionScrollRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (eventTab !== "caption" || !focusedCaption) return;
+    const el = captionScrollRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (nearBottom) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [eventTab, focusedCaption]);
+
+  const loadAsrReady = useCallback(async () => {
+    if (!isDesktop) return;
+    try {
+      const [w, t]: [WhisperStatus | null, TinyAsrStatus | null] = await Promise.all([
+        whisperGetStatus().catch(() => null),
+        tinyasrGetStatus().catch(() => null),
+      ]);
+      if (w) setAsrProvider(w.config.provider);
+      setTinyasrReady(Boolean(t?.ready));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     if (active) {
       void loadDashboard();
+      void loadAsrReady();
       if (mainTab === "recordings") void loadRecordings();
+    } else {
+      setFocusedRoomId(null);
     }
-  }, [active, mainTab, loadDashboard, loadRecordings]);
+  }, [active, mainTab, loadDashboard, loadRecordings, loadAsrReady]);
+
+  useEffect(() => {
+    if (focusedRoomId) {
+      void loadAsrReady();
+    }
+  }, [focusedRoomId, loadAsrReady]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -475,11 +550,9 @@ export default function LiveMonitor({
       {/* 头部标题与核心操作 */}
       <div className="dm-page-header">
         <div>
-          {/* <h1 className="dm-page-title">多平台直播监控与录制</h1> */}
-          <h1 className="dm-page-title">抖音直播监控与录制</h1>
+          <h1 className="dm-page-title">直播监控与录制</h1>
           <p className="dm-page-subtitle">
-            {/* 支持抖音、B站、快手、虎牙、小红书、TikTok 开播自动值守录制、分段封装与一键转文本 */}
-            支持抖音开播自动值守录制、分段封装与一键转文本
+            支持抖音、B站开播自动值守录制、实时弹幕/礼物监控、分段封装与 TinyASR 边播边转实时字幕
           </p>
         </div>
         <Space wrap>
@@ -615,7 +688,7 @@ export default function LiveMonitor({
               options={[
                 { value: "all", label: "全部平台" },
                 { value: "douyin", label: "抖音" },
-                // { value: "bilibili", label: "B站" },
+                { value: "bilibili", label: "B站" },
                 // { value: "kuaishou", label: "快手" },
                 // { value: "huya", label: "虎牙" },
                 // { value: "xiaohongshu", label: "小红书" },
@@ -674,11 +747,16 @@ export default function LiveMonitor({
                 <RoomCard
                   key={r.id}
                   room={r}
+                  liveCaption={liveCaptions[r.id]}
                   onStart={(id) => void liveStartRoom(id)}
                   onStop={(id) => void liveStopRoom(id)}
                   onToggleRec={(room) => void handleToggleRec(room)}
                   onFocus={(id) => {
                     setEventTab("all");
+                    setFocusedRoomId(id);
+                  }}
+                  onOpenCaption={(id) => {
+                    setEventTab("caption");
                     setFocusedRoomId(id);
                   }}
                   onRevealRecord={(path) => void revealPath(path)}
@@ -793,7 +871,9 @@ export default function LiveMonitor({
                   width: 260,
                   render: (_, r) => {
                     const running = r.status !== "idle";
-                    const isDouyin = (r.platform || "douyin") === "douyin";
+                    const plat = r.platform || "douyin";
+                    const supportsDanmaku = plat === "douyin" || plat === "bilibili";
+                    const cap = liveCaptions[r.id];
                     return (
                       <Space size={4} wrap>
                         <Button
@@ -814,7 +894,7 @@ export default function LiveMonitor({
                             {r.recording ? "停录" : "开录"}
                           </Button>
                         ) : null}
-                        {isDouyin ? (
+                        {supportsDanmaku ? (
                           <Button
                             size="small"
                             icon={<EyeOutlined />}
@@ -824,6 +904,19 @@ export default function LiveMonitor({
                             }}
                           >
                             动态
+                          </Button>
+                        ) : null}
+                        {r.transcribeMode === "realtime" ||
+                        (cap && (cap.active || cap.committedSegments.length > 0)) ? (
+                          <Button
+                            size="small"
+                            icon={<ThunderboltOutlined />}
+                            onClick={() => {
+                              setEventTab("caption");
+                              setFocusedRoomId(r.id);
+                            }}
+                          >
+                            字幕
                           </Button>
                         ) : null}
                         <Tooltip title="房间设置">
@@ -880,8 +973,7 @@ export default function LiveMonitor({
               rows={4}
               value={addText}
               onChange={(e) => setAddText(e.target.value)}
-              // placeholder={"https://live.douyin.com/123456789\nhttps://live.bilibili.com/21452505\nhttps://live.kuaishou.com/u/主播ID\nhttps://www.huya.com/660000\nhttps://www.tiktok.com/@username/live"}
-              placeholder={"https://live.douyin.com/123456789\n或直接输入抖音直播间房间号"}
+              placeholder={"https://live.douyin.com/123456789\nhttps://live.bilibili.com/21452505\n或直接输入抖音直播间房间号"}
             />
           </div>
 
@@ -945,7 +1037,7 @@ export default function LiveMonitor({
                           options={[
                             { value: "none", label: "不转文本" },
                             { value: "after_live", label: "下播自动转文本" },
-                            { value: "realtime", label: "边播边转（每分钟出字）" },
+                            { value: "realtime", label: "边播边转（TinyASR 秒级实时字幕）" },
                           ]}
                         />
                       </div>
@@ -1101,7 +1193,7 @@ export default function LiveMonitor({
               options={[
                 { value: "none", label: "不转文本" },
                 { value: "after_live", label: "下播自动转文本（播完统一生成文稿）" },
-                { value: "realtime", label: "边播边转（每分钟自动分段出字）" },
+                { value: "realtime", label: "边播边转（TinyASR 秒级实时字幕 / 其他引擎每分钟分段）" },
               ]}
             />
           </div>
@@ -1145,7 +1237,8 @@ export default function LiveMonitor({
                 {(STATUS_META[focusedRoom.status] || { label: focusedRoom.status }).label}
               </Tag>
               <span style={{ fontSize: 12, opacity: 0.65 }}>
-                在线 {focusedRoom.viewerCount.toLocaleString()} · 抖币{" "}
+                在线 {focusedRoom.viewerCount.toLocaleString()} ·{" "}
+                {focusedRoom.platform === "bilibili" ? "电池" : "抖币"}{" "}
                 {focusedRoom.diamondTotal.toLocaleString()}
               </span>
             </div>
@@ -1158,28 +1251,95 @@ export default function LiveMonitor({
         size="large"
         extra={
           focusedRoomId ? (
-            <Space>
-              <Button
-                size="small"
-                icon={<DownloadOutlined />}
-                onClick={() => void handleExport(focusedRoomId)}
-              >
-                导出表格
-              </Button>
-              <Popconfirm
-                title="清空该直播间的历史记录？"
-                onConfirm={() =>
-                  void liveClearEvents(focusedRoomId).then(() => {
-                    setEvents([]);
-                    message.success("已清空");
-                  })
-                }
-              >
-                <Button size="small" danger>
-                  清空记录
+            eventTab === "caption" ? (
+              <Space size={6}>
+                <Button
+                  size="small"
+                  icon={<CopyOutlined />}
+                  disabled={
+                    !(focusedCaption?.committedSegments.length || focusedCaption?.partialText)
+                  }
+                  onClick={() => {
+                    const text = [
+                      ...(focusedCaption?.committedSegments.map((s) => s.text) ?? []),
+                      focusedCaption?.partialText || "",
+                    ]
+                      .filter(Boolean)
+                      .join("\n");
+                    if (!text.trim()) return;
+                    void navigator.clipboard
+                      .writeText(text)
+                      .then(() => message.success("已复制实时口播全文"))
+                      .catch(() => message.error("复制失败"));
+                  }}
+                >
+                  复制全文
                 </Button>
-              </Popconfirm>
-            </Space>
+                <Button
+                  size="small"
+                  icon={<DownloadOutlined />}
+                  disabled={!focusedCaption?.committedSegments.length}
+                  onClick={() => {
+                    const segs = focusedCaption?.committedSegments ?? [];
+                    if (!segs.length) return;
+                    const fmtSrtTs = (sec: number) => {
+                      const ms = Math.max(0, Math.round(sec * 1000));
+                      const h = String(Math.floor(ms / 3600000)).padStart(2, "0");
+                      const m = String(Math.floor((ms % 3600000) / 60000)).padStart(2, "0");
+                      const s = String(Math.floor((ms % 60000) / 1000)).padStart(2, "0");
+                      const rem = String(ms % 1000).padStart(3, "0");
+                      return `${h}:${m}:${s},${rem}`;
+                    };
+                    const srt = segs
+                      .map(
+                        (seg, i) =>
+                          `${i + 1}\n${fmtSrtTs(seg.start)} --> ${fmtSrtTs(Math.max(seg.end, seg.start + 0.5))}\n${seg.text}`,
+                      )
+                      .join("\n\n");
+                    void transcribeExportText(`${focusedRoom?.anchorName || "直播实时口播"}.srt`, srt, "srt")
+                      .then((saved) => {
+                        if (saved) message.success(`已导出 SRT 字幕至 ${saved}`);
+                      })
+                      .catch((e) => message.error(errorText(e)));
+                  }}
+                >
+                  导出 SRT
+                </Button>
+                <Button
+                  size="small"
+                  icon={<FileTextOutlined />}
+                  onClick={() => {
+                    setFocusedRoomId(null);
+                    onNavigate("transcribe");
+                  }}
+                >
+                  转文本中心
+                </Button>
+              </Space>
+            ) : (
+              <Space>
+                <Button
+                  size="small"
+                  icon={<DownloadOutlined />}
+                  onClick={() => void handleExport(focusedRoomId)}
+                >
+                  导出表格
+                </Button>
+                <Popconfirm
+                  title="清空该直播间的历史记录？"
+                  onConfirm={() =>
+                    void liveClearEvents(focusedRoomId).then(() => {
+                      setEvents([]);
+                      message.success("已清空");
+                    })
+                  }
+                >
+                  <Button size="small" danger>
+                    清空记录
+                  </Button>
+                </Popconfirm>
+              </Space>
+            )
           ) : null
         }
       >
@@ -1192,8 +1352,223 @@ export default function LiveMonitor({
               { value: "chat", label: "弹幕" },
               { value: "gift", label: "礼物" },
               { value: "alert", label: "仅看提醒" },
+              {
+                value: "caption",
+                label: (
+                  <Space size={4}>
+                    <ThunderboltOutlined />
+                    <span>实时口播</span>
+                    {focusedRoomId && liveCaptions[focusedRoomId]?.active ? (
+                      <Badge status="processing" />
+                    ) : null}
+                  </Space>
+                ),
+              },
             ]}
           />
+          {eventTab === "caption" ? (
+            (() => {
+              const cap = focusedCaption;
+              const segs: LiveAsrSegment[] = cap?.committedSegments ?? [];
+              const fmtTs = (sec: number) => {
+                const s = Math.max(0, Math.floor(sec));
+                const mm = String(Math.floor(s / 60)).padStart(2, "0");
+                const ss = String(s % 60).padStart(2, "0");
+                return `${mm}:${ss}`;
+              };
+              const totalChars =
+                segs.reduce((acc, s) => acc + s.text.length, 0) + (cap?.partialText?.length ?? 0);
+
+              return (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10, flex: 1, minHeight: 0 }}>
+                  {cap?.active || segs.length > 0 ? (
+                    <div
+                      className="tabular-nums"
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        fontSize: 12,
+                        color: "var(--dm-text-secondary)",
+                        padding: "0 2px",
+                      }}
+                    >
+                      <Space size={6}>
+                        <Badge status={cap?.active ? "processing" : "success"} />
+                        <span>
+                          {cap?.active ? "TinyASR 实时识别中" : "最近一场实时口播"}
+                          {cap?.durationSec ? ` · ${fmtTs(cap.durationSec)}` : ""}
+                        </span>
+                      </Space>
+                      <span>{totalChars > 0 ? `共 ${totalChars} 字` : "等待主播开口..."}</span>
+                    </div>
+                  ) : null}
+
+                  {cap?.error ? <Alert type="warning" showIcon title={cap.error} /> : null}
+
+                  <div
+                    ref={captionScrollRef}
+                    style={{
+                      flex: 1,
+                      overflowY: "auto",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 2,
+                      padding: "4px 2px",
+                    }}
+                  >
+                    {segs.length === 0 && !cap?.partialText ? (
+                      (() => {
+                        const tinyEnabledAndReady = asrProvider === "tinyasr" && tinyasrReady;
+                        const roomRealtimeOn = focusedRoom?.transcribeMode === "realtime";
+                        const roomIsLive = focusedRoom?.status === "live";
+
+                        const handleQuickEnableRealtime = async () => {
+                          if (!focusedRoom) return;
+                          setEnablingRealtime(true);
+                          try {
+                            await liveUpdateRoomRules({
+                              id: focusedRoom.id,
+                              tag: focusedRoom.tag,
+                              keywords: focusedRoom.keywords,
+                              minGiftDiamond: focusedRoom.minGiftDiamond,
+                              accountId: focusedRoom.accountId,
+                              recordMode: (focusedRoom.recordMode as "none" | "video" | "audio") || "none",
+                              transcribeMode: "realtime",
+                              recordQuality: (focusedRoom.recordQuality as "origin" | "hd" | "sd" | "ld") || "origin",
+                              segmentMinutes: focusedRoom.segmentMinutes,
+                            });
+                            await loadDashboard();
+                            message.success("已为该直播间开启「边播边转」，正在接入实时字幕...");
+                          } catch (e) {
+                            message.error(errorText(e));
+                          } finally {
+                            setEnablingRealtime(false);
+                          }
+                        };
+
+                        if (cap?.active) {
+                          return (
+                            <Empty
+                              image={Empty.PRESENTED_IMAGE_SIMPLE}
+                              description="正在聆听直播间声音，主播开口后将秒级出字..."
+                            />
+                          );
+                        }
+                        if (!tinyEnabledAndReady) {
+                          return (
+                            <Empty
+                              image={Empty.PRESENTED_IMAGE_SIMPLE}
+                              description="请先在「系统设置 → 转录引擎」选择 TinyASR 并下载约 35 MB 中文模型，即可体验秒级实时字幕"
+                            >
+                              <Button
+                                type="primary"
+                                size="small"
+                                onClick={() => {
+                                  setFocusedRoomId(null);
+                                  if (onOpenEngineSettings) onOpenEngineSettings();
+                                  else onNavigate("settings");
+                                }}
+                              >
+                                前往配置 TinyASR 引擎
+                              </Button>
+                            </Empty>
+                          );
+                        }
+                        if (!roomRealtimeOn) {
+                          return (
+                            <Empty
+                              image={Empty.PRESENTED_IMAGE_SIMPLE}
+                              description="TinyASR 引擎已就绪，当前直播间尚未开启「边播边转」"
+                            >
+                              <Button
+                                type="primary"
+                                size="small"
+                                icon={<ThunderboltOutlined />}
+                                loading={enablingRealtime}
+                                onClick={() => void handleQuickEnableRealtime()}
+                              >
+                                立即为本房间开启实时字幕
+                              </Button>
+                            </Empty>
+                          );
+                        }
+                        return (
+                          <Empty
+                            image={Empty.PRESENTED_IMAGE_SIMPLE}
+                            description={
+                              roomIsLive
+                                ? "已开启「边播边转」，正在自动接入直播音频流（数秒内出字）..."
+                                : "已开启「边播边转」，主播开播后将自动启动 TinyASR 秒级实时字幕"
+                            }
+                          />
+                        );
+                      })()
+                    ) : (
+                      <>
+                        {segs.map((seg, idx) => (
+                          <div
+                            key={`${idx}-${seg.start}`}
+                            style={{
+                              display: "flex",
+                              gap: 12,
+                              padding: "6px 8px",
+                              borderRadius: 6,
+                              fontSize: 14,
+                              lineHeight: 1.65,
+                              color: "var(--dm-text)",
+                            }}
+                          >
+                            <span
+                              className="tabular-nums"
+                              style={{
+                                fontSize: 11.5,
+                                opacity: 0.45,
+                                fontFamily: "monospace",
+                                flexShrink: 0,
+                                marginTop: 3,
+                              }}
+                            >
+                              {fmtTs(seg.start)}
+                            </span>
+                            <span>{seg.text}</span>
+                          </div>
+                        ))}
+                        {cap?.partialText ? (
+                          <div
+                            style={{
+                              display: "flex",
+                              gap: 12,
+                              padding: "6px 8px",
+                              borderRadius: 6,
+                              background: "rgba(124, 58, 237, 0.05)",
+                              fontSize: 14,
+                              lineHeight: 1.65,
+                              color: "var(--dm-text-secondary)",
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: 11.5,
+                                color: "#7c3aed",
+                                fontFamily: "monospace",
+                                flexShrink: 0,
+                                marginTop: 3,
+                              }}
+                            >
+                              LIVE
+                            </span>
+                            <span>{cap.partialText}</span>
+                          </div>
+                        ) : null}
+                        <div ref={captionEndRef} />
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
           <div
             style={{
               flex: 1,
@@ -1252,6 +1627,7 @@ export default function LiveMonitor({
               ))
             )}
           </div>
+          )}
         </div>
       </Drawer>
     </div>

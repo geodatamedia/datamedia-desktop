@@ -241,6 +241,7 @@ export default function App({
     <div className="dm-shell">
       <Sidebar
         page={page}
+        settingsTab={settingsTab}
         hasUpdate={updater.available !== null}
         activeCount={activeCount}
         totalSpeed={totalSpeed}
@@ -249,6 +250,10 @@ export default function App({
         account={account}
         profile={profile}
         onNavigate={openPage}
+        onOpenSettingsTab={(tab) => {
+          setSettingsTab(tab);
+          openPage("settings");
+        }}
         onToggleTheme={handleToggleTheme}
         onOpenLogin={() => openLoginPrompt()}
         onOpenCreditHistory={() => setCreditHistoryOpen(true)}
@@ -341,7 +346,16 @@ export default function App({
                   onRequireLogin={openLoginPrompt}
                 />
               ) : null}
-              {id === "live" ? <LiveMonitor active={page === "live"} onNavigate={openPage} /> : null}
+              {id === "live" ? (
+                <LiveMonitor
+                  active={page === "live"}
+                  onNavigate={openPage}
+                  onOpenEngineSettings={() => {
+                    setSettingsTab("transcribe");
+                    openPage("settings");
+                  }}
+                />
+              ) : null}
               {id === "douyin-accounts" ? <DouyinAccounts active={page === "douyin-accounts"} /> : null}
               {id === "list" ? <DownloadList rows={rows} speeds={speeds} onNavigate={openPage} /> : null}
               {id === "profile" ? (

@@ -1638,7 +1638,7 @@ export function transcribeExportText(
 
 // ─── 本地 Whisper 引擎与离线转文本 ──────────────────────────────────────
 
-export type TranscribeProvider = "cloud" | "local";
+export type TranscribeProvider = "cloud" | "tinyasr" | "local";
 
 export interface WhisperConfig {
   provider: TranscribeProvider;
@@ -1750,4 +1750,123 @@ export function onWhisperTranscribeProgress(
   return listen<WhisperTranscribeProgress>("whisper://transcribe-progress", (event) =>
     handler(event.payload),
   );
+}
+
+// ─── 内置 TinyASR 极速离线与实时流式转文本 ────────────────────────────────
+
+export interface TinyAsrConfig {
+  activeModel: string;
+  language: string;
+  mirror: "hf-mirror" | "huggingface" | string;
+  threads: number;
+}
+
+export interface TinyAsrModelInfo {
+  id: string;
+  name: string;
+  filename: string;
+  gzFilename: string;
+  defaultLang: string;
+  langs: string[];
+  sizeLabel: string;
+  sizeBytes: number;
+  desc: string;
+  recommended: boolean;
+  installed: boolean;
+  fileSize: number;
+  filePath: string;
+}
+
+export interface TinyAsrStatus {
+  config: TinyAsrConfig;
+  engineVersion: number;
+  hardwareHint: string;
+  vadInstalled: boolean;
+  modelsDir: string;
+  models: TinyAsrModelInfo[];
+  ready: boolean;
+}
+
+export interface TinyAsrDownloadProgress {
+  target: string;
+  status: "downloading" | "extracting" | "completed" | "cancelled" | "failed" | string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  message: string;
+}
+
+export interface LiveAsrSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface LiveAsrCaptionEvent {
+  roomKey: string;
+  taskId: string;
+  anchorName: string;
+  active: boolean;
+  committedSegments: LiveAsrSegment[];
+  partialText: string;
+  durationSec: number;
+  error?: string | null;
+}
+
+export function tinyasrGetStatus(): Promise<TinyAsrStatus> {
+  return invoke("tinyasr_get_status");
+}
+
+export function tinyasrSaveConfig(config: TinyAsrConfig): Promise<TinyAsrStatus> {
+  return invoke("tinyasr_save_config", { config });
+}
+
+export function tinyasrDownloadModel(
+  modelId: string,
+  mirror?: string,
+): Promise<TinyAsrStatus> {
+  return invoke("tinyasr_download_model", { modelId, mirror: mirror ?? null });
+}
+
+export function tinyasrCancelDownload(target: string): Promise<boolean> {
+  return invoke("tinyasr_cancel_download", { target });
+}
+
+export function tinyasrDeleteModel(filename: string): Promise<TinyAsrStatus> {
+  return invoke("tinyasr_delete_model", { filename });
+}
+
+export function tinyasrImportModel(): Promise<TinyAsrStatus | null> {
+  return invoke("tinyasr_import_model");
+}
+
+export function transcribeLocalTinyAsr(
+  taskId: string,
+  inputPath: string,
+): Promise<LocalTranscribeResult> {
+  return invoke("transcribe_local_tinyasr", { taskId, inputPath });
+}
+
+export function tinyasrGetLiveCaptions(): Promise<LiveAsrCaptionEvent[]> {
+  return invoke("tinyasr_get_live_captions");
+}
+
+export function onTinyAsrDownloadProgress(
+  handler: (payload: TinyAsrDownloadProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<TinyAsrDownloadProgress>("tinyasr://download-progress", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onLiveAsrCaption(
+  handler: (payload: LiveAsrCaptionEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<LiveAsrCaptionEvent>("live://asr-caption", (event) => handler(event.payload));
+}
+
+export function onTranscribeLiveUpdated(
+  handler: (taskId: string) => void,
+): Promise<UnlistenFn> {
+  return listen<string>("transcribe://live-updated", (event) => handler(event.payload));
 }

@@ -19,6 +19,7 @@ dm-db = { path = "../crates/dm-db" }
 dm-download = { path = "../crates/dm-download" }
 dm-live = { path = "../crates/dm-live" }
 dm-net = { path = "../crates/dm-net" }
+flate2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "socks"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 serde = { version = "1", features = ["derive"] }
@@ -26,5 +27,6 @@ serde_json = "1"
 tauri = { version = "=2.13.0", features = [] }
 tauri-plugin-process = "=2.4.0"
 tauri-plugin-updater = "=2.14.1"
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", branch = "main" }
 tokio = { version = "1", features = ["sync", "time"] }
 url = "2"

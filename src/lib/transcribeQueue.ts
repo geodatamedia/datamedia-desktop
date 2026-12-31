@@ -8,6 +8,7 @@
 import {
   isDesktop,
   onLiveRecordReady,
+  onTranscribeLiveUpdated,
   onWhisperTranscribeProgress,
   transcribeClearCompleted,
   transcribeEnqueueTasks,
@@ -39,17 +40,26 @@ class LocalTranscribeQueue {
     this.initialized = true;
     await this.refresh();
 
-    // 重启后把中断在中间态的任务恢复为排队中
+    // 重启后把中断在中间态的普通文件任务恢复为排队中（实时流式任务若无文件路径则标记已完成）
     const interrupted = this.tasks.filter((t) =>
       ["preparing", "uploading", "transcribing"].includes(t.status),
     );
     for (const item of interrupted) {
-      await transcribeUpdateTask({
-        id: item.id,
-        status: "queued",
-        percent: 0,
-        error: null,
-      });
+      if (!item.filePath && item.sourceType === "live") {
+        await transcribeUpdateTask({
+          id: item.id,
+          status: item.transcript.trim() ? "completed" : "failed",
+          percent: item.transcript.trim() ? 100 : 0,
+          error: item.transcript.trim() ? null : "应用重启导致实时字幕会话中断",
+        });
+      } else {
+        await transcribeUpdateTask({
+          id: item.id,
+          status: "queued",
+          percent: 0,
+          error: null,
+        });
+      }
     }
     if (interrupted.length > 0) {
       await this.refresh();
@@ -67,7 +77,12 @@ class LocalTranscribeQueue {
       ]);
     });
 
-    // 监听本地 Whisper 离线转写进度
+    // 监听 TinyASR 直播实时字幕落盘事件，同步刷新任务列表
+    void onTranscribeLiveUpdated(() => {
+      void this.refresh();
+    });
+
+    // 监听本地 Whisper / TinyASR 离线转写进度
     void onWhisperTranscribeProgress((payload) => {
       if (!this.running.has(payload.taskId)) return;
       const pct = Math.min(95, Math.max(15, payload.percent || 25));

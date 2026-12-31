@@ -843,3 +843,106 @@ pub async fn transcribe_local_whisper(
     .await
     .map_err(|e| e.to_string())?
 }
+
+// ─── 内置 TinyASR 极速离线与实时流式转文本 ────────────────────────────────
+
+#[tauri::command]
+pub fn tinyasr_get_status() -> Result<crate::tinyasr::TinyAsrStatus, String> {
+    crate::tinyasr::get_status()
+}
+
+#[tauri::command]
+pub fn tinyasr_save_config(
+    tinyasr_state: State<'_, Arc<crate::tinyasr::TinyAsrManagerState>>,
+    config: crate::tinyasr::TinyAsrConfig,
+) -> Result<crate::tinyasr::TinyAsrStatus, String> {
+    crate::tinyasr::save_config(config)?;
+    tinyasr_state.invalidate_model_cache();
+    crate::tinyasr::get_status()
+}
+
+#[tauri::command]
+pub async fn tinyasr_download_model(
+    app: AppHandle,
+    db: State<'_, Arc<Database>>,
+    tinyasr_state: State<'_, Arc<crate::tinyasr::TinyAsrManagerState>>,
+    model_id: String,
+    mirror: Option<String>,
+) -> Result<crate::tinyasr::TinyAsrStatus, String> {
+    let proxy = db
+        .settings()
+        .ok()
+        .and_then(|s| dm_net::resolve_effective_proxy(&s).ok());
+    crate::tinyasr::download_model(
+        app,
+        tinyasr_state.inner().clone(),
+        model_id,
+        mirror,
+        proxy,
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn tinyasr_cancel_download(
+    tinyasr_state: State<'_, Arc<crate::tinyasr::TinyAsrManagerState>>,
+    target: String,
+) -> bool {
+    tinyasr_state.cancel(&target)
+}
+
+#[tauri::command]
+pub fn tinyasr_delete_model(
+    tinyasr_state: State<'_, Arc<crate::tinyasr::TinyAsrManagerState>>,
+    filename: String,
+) -> Result<crate::tinyasr::TinyAsrStatus, String> {
+    crate::tinyasr::delete_model(tinyasr_state.inner(), &filename)
+}
+
+#[tauri::command]
+pub async fn tinyasr_import_model(
+    tinyasr_state: State<'_, Arc<crate::tinyasr::TinyAsrManagerState>>,
+) -> Result<Option<crate::tinyasr::TinyAsrStatus>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("导入 TinyASR 模型文件 (.tzf / .tzf.gz / silero_vad.onnx)")
+            .add_filter("TinyASR 模型", &["tzf", "gz", "onnx"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let state_clone = tinyasr_state.inner().clone();
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        crate::tinyasr::import_model_file(&state_clone, &path)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(Some(status))
+}
+
+#[tauri::command]
+pub async fn transcribe_local_tinyasr(
+    app: AppHandle,
+    tinyasr_state: State<'_, Arc<crate::tinyasr::TinyAsrManagerState>>,
+    task_id: String,
+    input_path: String,
+) -> Result<crate::whisper::LocalTranscribeResult, String> {
+    crate::tinyasr::run_offline_transcribe(
+        app,
+        tinyasr_state.inner().clone(),
+        task_id,
+        input_path,
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn tinyasr_get_live_captions(
+    tinyasr_state: State<'_, Arc<crate::tinyasr::TinyAsrManagerState>>,
+) -> Vec<crate::tinyasr::LiveAsrCaptionEvent> {
+    tinyasr_state.list_live_snapshots()
+}

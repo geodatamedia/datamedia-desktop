@@ -21,3 +21,7 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# 开发模式下也对 TinyASR 启用 O3 优化，避免未优化 INT4 推理导致卡顿。
+[profile.dev.package.tinyasr]
+opt-level = 3
