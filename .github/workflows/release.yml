@@ -271,6 +271,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: DataMedia Desktop ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: release-assets/*
