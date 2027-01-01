@@ -1,4 +1,4 @@
-import { CloudDownloadOutlined } from "@ant-design/icons";
+import { CloudDownloadOutlined, SyncOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Drawer, Flex, Modal, Select, Spin, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -20,6 +20,7 @@ import {
   type WorkDetail,
 } from "../api";
 import { errorText } from "../format";
+import { batchDownloadQueue, type BatchDownloadJob } from "../lib/batchDownloadQueue";
 import Poster from "../Poster";
 import { trackEvent } from "../telemetry";
 import EpisodeGrid from "./work/EpisodeGrid";
@@ -58,7 +59,7 @@ export default function WorkDrawer({
   const [quickBusyId, setQuickBusyId] = useState<string | null>(null);
   const [qualities, setQualities] = useState<MediaVariant[]>([]);
   const [qualityKey, setQualityKey] = useState("");
-  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [batchJobs, setBatchJobs] = useState<BatchDownloadJob[]>(() => batchDownloadQueue.getJobs());
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchPicker, setBatchPicker] = useState<{
     targets: Episode[];
@@ -66,10 +67,11 @@ export default function WorkDrawer({
   } | null>(null);
   const [resolvingQuality, setResolvingQuality] = useState(false);
   const lastClickedIndexRef = useRef<number | null>(null);
-  const cancelBatchRef = useRef(false);
 
   const episodes = work?.episodes ?? [];
   const maxIndex = episodes.length ? episodes[episodes.length - 1].index : 1;
+
+  useEffect(() => batchDownloadQueue.subscribe(setBatchJobs), []);
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -78,11 +80,9 @@ export default function WorkDrawer({
     setQuickBusyId(null);
     setQualities([]);
     setQualityKey("");
-    setBatchProgress(null);
     setBatchPicker(null);
     setResolvingQuality(false);
     lastClickedIndexRef.current = null;
-    cancelBatchRef.current = false;
     if (work && work.episodes.length > 0) {
       setRangeStart(work.episodes[0].index);
       setRangeEnd(work.episodes[Math.min(19, work.episodes.length - 1)].index);
@@ -117,7 +117,16 @@ export default function WorkDrawer({
   const unlockedVisible = useMemo(() => visibleEpisodes.filter((ep) => !ep.locked), [visibleEpisodes]);
   const numericGrid = useMemo(() => isNumericEpisodeGrid(episodes), [episodes]);
 
-  const isQueueing = batchProgress !== null;
+  const activeWorkBatchJob = useMemo(() => {
+    if (!work) return null;
+    return (
+      batchJobs.find(
+        (job) => job.status === "running" && job.platform === work.platform && job.workId === work.id,
+      ) ?? null
+    );
+  }, [batchJobs, work]);
+
+  const isQueueing = false;
   const allVisibleSelected = unlockedVisible.length > 0 && unlockedVisible.every((ep) => selectedIds.has(ep.id));
   const allEpisodesSelected = unlockedAll.length > 0 && unlockedAll.every((ep) => selectedIds.has(ep.id));
 
@@ -211,106 +220,23 @@ export default function WorkDrawer({
     }
   }
 
-  async function executeBatchQueue(
+  function executeBatchQueue(
     targets: Episode[],
     chosenQualityKey: string,
     prefetchedFirstPlan?: MediaPlan,
   ) {
     if (!work || !targets.length) return;
-    cancelBatchRef.current = false;
     setBatchError(null);
-    setBatchProgress({ done: 0, total: targets.length });
-
-    let succeeded = 0;
-    let firstFailure: string | null = null;
-    let failedCount = 0;
-    let processed = 0;
-
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const resolveWithRetry = async (epId: string): Promise<MediaPlan> => {
-      let lastErr: unknown;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        if (cancelBatchRef.current) throw new Error("已取消");
-        if (attempt > 0) {
-          await sleep(attempt === 1 ? 650 : 1500);
-        }
-        try {
-          return await resolveMedia(work.platform, work.id, epId);
-        } catch (err) {
-          if (isAuthError(err)) throw err;
-          lastErr = err;
-        }
-      }
-      throw lastErr;
-    };
-
-    for (let i = 0; i < targets.length; i += 1) {
-      if (cancelBatchRef.current) break;
-      const ep = targets[i];
-      if (i > 0) {
-        // 批量解析集间轻微节流，避免连续瞬时打满上游/代理 QPS
-        await sleep(260);
-      }
-      try {
-        const plan =
-          i === 0 && prefetchedFirstPlan
-            ? prefetchedFirstPlan
-            : await resolveWithRetry(ep.id);
-        rememberQualities(plan);
-        const chosen = pickVariant(plan, chosenQualityKey);
-        const target = resolvePlanDownloadSources(plan, chosen);
-        const row = await startDownload(
-          target.url,
-          episodeDownloadName(work.title, ep.index, chosen.definition),
-          target.headers,
-          chosen.contentKey,
-          target.fallbacks,
-        );
-        onStarted(row);
-        succeeded += 1;
-        setSelectedIds((prev) => {
-          const next = new Set(prev);
-          next.delete(ep.id);
-          return next;
-        });
-      } catch (reason) {
-        if (isAuthError(reason)) {
-          cancelBatchRef.current = true;
-          break;
-        }
-        failedCount += 1;
-        if (!firstFailure) firstFailure = `${ep.title}：${errorText(reason)}`;
-      }
-      processed += 1;
-      setBatchProgress({ done: processed, total: targets.length });
-    }
-
-    const cancelled = cancelBatchRef.current;
-    setBatchProgress(null);
-
-    trackEvent("episode_download", {
-      eventType: "action",
-      target: "work.batch_download",
-      label: work.title,
-      props: {
-        platform: work.platform,
-        workId: work.id,
-        title: work.title,
-        requested: targets.length,
-        succeeded,
-        failed: failedCount,
-        cancelled,
-        mode: "batch",
-      },
+    batchDownloadQueue.enqueue({
+      platform: work.platform,
+      workId: work.id,
+      workTitle: work.title,
+      qualityKey: chosenQualityKey,
+      episodes: targets,
+      prefetchedFirstPlan: prefetchedFirstPlan ?? null,
     });
-
-    if (cancelled) {
-      if (succeeded > 0) message.info(`已暂停批量入队，已成功加入 ${succeeded} 集`);
-    } else if (failedCount === 0) {
-      message.success(`已将 ${succeeded} 集加入下载队列`);
-    } else {
-      setBatchError(`已入队 ${succeeded} 集，${failedCount} 集失败${firstFailure ? `（${firstFailure}）` : ""}`);
-    }
+    setSelectedIds(new Set());
+    message.success(`已提交 ${targets.length} 集到后台队列，可关闭抽屉或在「下载列表」查看进度`);
   }
 
   async function runBatchDownload() {
@@ -342,7 +268,7 @@ export default function WorkDrawer({
           setBatchPicker({ targets, firstPlan });
           return;
         }
-        await executeBatchQueue(targets, "", firstPlan);
+        executeBatchQueue(targets, "", firstPlan);
       } catch (reason) {
         if (!isAuthError(reason)) {
           setBatchError(errorText(reason));
@@ -353,11 +279,10 @@ export default function WorkDrawer({
       return;
     }
 
-    await executeBatchQueue(targets, qualityKey);
+    executeBatchQueue(targets, qualityKey);
   }
 
   function handleClose() {
-    cancelBatchRef.current = true;
     onClose();
   }
 
@@ -372,12 +297,34 @@ export default function WorkDrawer({
         work ? (
           <Flex align="center" justify="space-between" gap={12} wrap>
             <Flex align="center" gap={10}>
-              {isQueueing ? (
+              {activeWorkBatchJob ? (
                 <>
-                  <span className="tabular-nums" style={{ fontSize: 13, fontWeight: 600, color: "var(--dm-accent)" }}>
-                    正在入队 {batchProgress.done} / {batchProgress.total}
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      color: "var(--dm-accent)",
+                    }}
+                  >
+                    <SyncOutlined spin />
+                    后台入队 {activeWorkBatchJob.done} / {activeWorkBatchJob.total}
                   </span>
-                  <Button size="small" onClick={() => (cancelBatchRef.current = true)}>
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ paddingInline: 4 }}
+                    onClick={() => {
+                      handleClose();
+                      onNavigate("list");
+                    }}
+                  >
+                    去下载列表
+                  </Button>
+                  <Button size="small" onClick={() => batchDownloadQueue.cancel(activeWorkBatchJob.id)}>
                     停止
                   </Button>
                 </>
@@ -408,7 +355,7 @@ export default function WorkDrawer({
               <Button
                 type="primary"
                 icon={<CloudDownloadOutlined />}
-                loading={isQueueing || resolvingQuality}
+                loading={resolvingQuality}
                 disabled={selectedIds.size === 0 || quickBusyId !== null}
                 onClick={() => void runBatchDownload()}
               >
@@ -549,7 +496,7 @@ export default function WorkDrawer({
                   const { targets, firstPlan } = batchPicker;
                   setQualityKey(key);
                   setBatchPicker(null);
-                  void executeBatchQueue(targets, key, firstPlan);
+                  executeBatchQueue(targets, key, firstPlan);
                 }}
               >
                 <span style={{ fontWeight: 600 }}>{variant.definition || "默认"}</span>

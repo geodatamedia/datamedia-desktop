@@ -19,6 +19,7 @@ import LoginModal from "./components/LoginModal";
 import Sidebar from "./components/Sidebar";
 import UpdateModal from "./components/UpdateModal";
 import { errorText } from "./format";
+import { batchDownloadQueue } from "./lib/batchDownloadQueue";
 import { transcribeQueue } from "./lib/transcribeQueue";
 import DownloadList from "./pages/DownloadList";
 import DouyinAccounts from "./pages/DouyinAccounts";
@@ -132,9 +133,9 @@ export default function App({
     setVisited((current) => (current.includes(next) ? current : [...current, next]));
   }
 
-  function remember(row: DownloadRow) {
+  const remember = useCallback((row: DownloadRow) => {
     setRows((current) => [row, ...current.filter((item) => item.id !== row.id)]);
-  }
+  }, []);
 
   async function reload() {
     if (!isDesktop) {
@@ -166,6 +167,7 @@ export default function App({
   }, []);
 
   useEffect(() => {
+    batchDownloadQueue.setOnRowStarted(remember);
     void reload();
     void syncAuth();
     if (!isDesktop) return;
@@ -223,7 +225,7 @@ export default function App({
       unsubAuth();
       unsubPrompt();
     };
-  }, [openLoginPrompt, syncAuth]);
+  }, [openLoginPrompt, remember, syncAuth]);
 
   useEffect(() => {
     if (!isDesktop) return;

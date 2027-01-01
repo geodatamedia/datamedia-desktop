@@ -1,6 +1,17 @@
-import { AppstoreOutlined, FileTextOutlined, FolderOpenOutlined, UnorderedListOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Checkbox, Empty, Flex, Segmented } from "antd";
-import { useMemo, useRef, useState } from "react";
+import {
+  AppstoreOutlined,
+  CheckCircleOutlined,
+  CloseOutlined,
+  ExclamationCircleOutlined,
+  FileTextOutlined,
+  FolderOpenOutlined,
+  ReloadOutlined,
+  StopOutlined,
+  SyncOutlined,
+  UnorderedListOutlined,
+} from "@ant-design/icons";
+import { Alert, App, Button, Checkbox, Empty, Flex, Progress, Segmented } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   mergeVideos,
@@ -13,6 +24,7 @@ import {
   type Page,
 } from "../api";
 import { errorText, formatBytes, formatSpeed } from "../format";
+import { batchDownloadQueue, type BatchDownloadJob } from "../lib/batchDownloadQueue";
 import { transcribeQueue } from "../lib/transcribeQueue";
 import { trackEvent } from "../telemetry";
 import DramaGroupCard from "./download/DramaGroupCard";
@@ -48,7 +60,10 @@ export default function DownloadList({
   const [deleteSourcesOnMerge, setDeleteSourcesOnMerge] = useState(false);
   const [merging, setMerging] = useState(false);
   const [lastMerged, setLastMerged] = useState<MergeResult | null>(null);
+  const [batchJobs, setBatchJobs] = useState<BatchDownloadJob[]>(() => batchDownloadQueue.getJobs());
   const lastShiftRowRef = useRef<Record<string, number>>({});
+
+  useEffect(() => batchDownloadQueue.subscribe(setBatchJobs), []);
 
   const counts = useMemo(() => {
     const downloading = rows.filter((row) => row.status === "downloading" || row.status === "paused").length;
@@ -272,6 +287,121 @@ export default function DownloadList({
           </span>
         </div>
       </div>
+
+      {batchJobs.length > 0 ? (
+        <Flex vertical gap={8}>
+          {batchJobs.map((job) => {
+            const pct = job.total > 0 ? Math.min(100, Math.round((job.done / job.total) * 100)) : 0;
+            const failedCount = job.failedEpisodes.length;
+            const isRunning = job.status === "running";
+            const hasFailures = failedCount > 0;
+            return (
+              <div
+                key={job.id}
+                style={{
+                  padding: "12px 14px",
+                  borderRadius: 12,
+                  background: "var(--dm-surface)",
+                  border: `1px solid ${isRunning ? "var(--dm-accent)" : hasFailures ? "var(--dm-warning, #faad14)" : "var(--dm-border)"}`,
+                }}
+              >
+                <Flex align="center" justify="space-between" gap={12} wrap>
+                  <Flex align="center" gap={8} style={{ minWidth: 0, flex: 1 }}>
+                    {isRunning ? (
+                      <SyncOutlined spin style={{ color: "var(--dm-accent)" }} />
+                    ) : hasFailures || job.status === "cancelled" ? (
+                      <ExclamationCircleOutlined style={{ color: "var(--dm-warning, #faad14)" }} />
+                    ) : (
+                      <CheckCircleOutlined style={{ color: "var(--dm-success)" }} />
+                    )}
+                    <span
+                      style={{
+                        fontWeight: 600,
+                        fontSize: 13.5,
+                        color: "var(--dm-text)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {job.workTitle}
+                    </span>
+                    <span className="tabular-nums" style={{ fontSize: 12.5, color: "var(--dm-text-secondary)", flexShrink: 0 }}>
+                      {isRunning
+                        ? `后台解析入队 ${job.done} / ${job.total} 集`
+                        : job.status === "cancelled"
+                          ? `已暂停 · 已入队 ${job.succeeded} / ${job.total} 集`
+                          : hasFailures
+                            ? `已入队 ${job.succeeded} 集 · ${failedCount} 集失败`
+                            : `全部 ${job.succeeded} 集已加入下载队列`}
+                    </span>
+                  </Flex>
+
+                  <Flex align="center" gap={6} style={{ flexShrink: 0 }}>
+                    {isRunning ? (
+                      <Button
+                        size="small"
+                        icon={<StopOutlined />}
+                        onClick={() => batchDownloadQueue.cancel(job.id)}
+                      >
+                        停止
+                      </Button>
+                    ) : (
+                      <>
+                        {hasFailures ? (
+                          <Button
+                            size="small"
+                            type="primary"
+                            ghost
+                            icon={<ReloadOutlined />}
+                            onClick={() => {
+                              batchDownloadQueue.retryFailed(job.id);
+                              message.info(`已重新提交失败的 ${failedCount} 集`);
+                            }}
+                          >
+                            重试失败 ({failedCount} 集)
+                          </Button>
+                        ) : null}
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<CloseOutlined />}
+                          onClick={() => batchDownloadQueue.dismiss(job.id)}
+                        />
+                      </>
+                    )}
+                  </Flex>
+                </Flex>
+
+                {isRunning ? (
+                  <Progress
+                    percent={pct}
+                    size="small"
+                    showInfo={false}
+                    strokeColor="var(--dm-accent)"
+                    style={{ marginTop: 6, marginBottom: 0 }}
+                  />
+                ) : null}
+
+                {job.lastError && (hasFailures || job.status === "cancelled") ? (
+                  <div
+                    style={{
+                      marginTop: 6,
+                      fontSize: 12,
+                      color: "var(--dm-text-muted)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    最近异常：{job.lastError}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </Flex>
+      ) : null}
 
       <Flex align="center" justify="space-between" gap={12} wrap>
         <Segmented

@@ -23,6 +23,11 @@ DMG="$BUNDLE/dmg/${NAME}_${VERSION}_macos-${ARCH}.dmg"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 ditto "$APP" "$STAGE/$NAME.app"
+# 未配置 Apple Developer ID 正式证书时，对整个 .app（含内置 ffmpeg/ffprobe）补做一次 ad-hoc 签名，
+# 确保 Apple Silicon 机型在移除隔离属性（xattr -cr）后能够正常校验启动。
+if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]] && command -v codesign >/dev/null 2>&1; then
+  codesign --force --deep --sign - "$STAGE/$NAME.app"
+fi
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
 hdiutil create -volname "$NAME" -srcfolder "$STAGE" -ov -format ULMO "$DMG" >/dev/null
