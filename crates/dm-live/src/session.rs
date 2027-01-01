@@ -17,6 +17,24 @@ use crate::recorder::{
     LiveRecorder, RecordStartOptions,
 };
 
+#[derive(Debug, Clone)]
+pub struct RealtimeStreamRequest {
+    pub room_key: String,
+    pub anchor_name: String,
+    pub title: String,
+    pub stream_url: String,
+    pub referer: String,
+    pub ffmpeg_path: PathBuf,
+}
+
+/// 实时流式语音转写接管接口（如内置 TinyASR 秒级实时字幕）。
+/// 返回 `true` 表示已接管直播音频流，无需再启动 60 秒音频切片；
+/// 返回 `false` 时自动回退到传统 60 秒切片转写。
+pub trait RealtimeAsrHandler: Send + Sync {
+    fn start_stream(&self, req: RealtimeStreamRequest) -> bool;
+    fn stop_stream(&self, room_key: &str);
+}
+
 #[derive(Debug, Default)]
 pub struct RecordingStateDelta {
     pub recording: bool,
@@ -40,6 +58,8 @@ pub struct RecordingSession {
     tr_mode: String,
     recorder: Option<LiveRecorder>,
     seg_recorder: Option<LiveRecorder>,
+    realtime_asr: Option<Arc<dyn RealtimeAsrHandler>>,
+    streaming_asr_active: bool,
 }
 
 impl RecordingSession {
@@ -52,6 +72,7 @@ impl RecordingSession {
         room: &ResolvedRoom,
         ffmpeg_path: PathBuf,
         dl_dir: PathBuf,
+        realtime_asr: Option<Arc<dyn RealtimeAsrHandler>>,
     ) -> (Self, RecordingStateDelta) {
         let platform = Platform::parse(&row.platform);
         let prefs = db.get_live_record_prefs().unwrap_or_default();
@@ -114,6 +135,8 @@ impl RecordingSession {
             tr_mode,
             recorder: None,
             seg_recorder: None,
+            realtime_asr,
+            streaming_asr_active: false,
         };
 
         let mut delta = RecordingStateDelta::default();
@@ -129,19 +152,72 @@ impl RecordingSession {
             }
         }
 
-        if session.tr_mode == "realtime" && !session.stream_url.is_empty() && session.has_enough_disk() {
-            if let Ok(seg) = LiveRecorder::start_segmented_audio(
-                &session.ffmpeg_path,
-                &session.stream_url,
-                &session.dl_dir,
-                &session.anchor_label,
-                session.platform.referer(),
-            ) {
-                session.seg_recorder = Some(seg);
-            }
+        if session.tr_mode == "realtime" && !session.stream_url.is_empty() {
+            let _ = session.start_realtime_transcribe();
         }
 
         (session, delta)
+    }
+
+    fn start_realtime_transcribe(&mut self) -> Option<String> {
+        if self.streaming_asr_active || self.stream_url.is_empty() {
+            return None;
+        }
+        if let Some(handler) = &self.realtime_asr {
+            let req = RealtimeStreamRequest {
+                room_key: self.room_key.clone(),
+                anchor_name: self.anchor_label.clone(),
+                title: self.title.clone(),
+                stream_url: self.stream_url.clone(),
+                referer: self.platform.referer().to_string(),
+                ffmpeg_path: self.ffmpeg_path.clone(),
+            };
+            if handler.start_stream(req) {
+                // 若此前处于 60 秒切片降级模式，无缝升级为 TinyASR 实时流式字幕
+                if let Some(mut seg) = self.seg_recorder.take() {
+                    seg.stop();
+                }
+                self.streaming_asr_active = true;
+                return None;
+            }
+        }
+        if self.seg_recorder.is_some() {
+            return None;
+        }
+        if !self.has_enough_disk() {
+            return Some(format!(
+                "磁盘剩余空间不足 {} GB，无法开启边播边转",
+                self.prefs.min_free_gb
+            ));
+        }
+        match LiveRecorder::start_segmented_audio(
+            &self.ffmpeg_path,
+            &self.stream_url,
+            &self.dl_dir,
+            &self.anchor_label,
+            self.platform.referer(),
+        ) {
+            Ok(seg) => {
+                self.seg_recorder = Some(seg);
+                None
+            }
+            Err(e) => Some(format!("开启边播边转失败：{e}")),
+        }
+    }
+
+    fn stop_realtime_transcribe(&mut self) {
+        if self.streaming_asr_active {
+            if let Some(handler) = &self.realtime_asr {
+                handler.stop_stream(&self.room_key);
+            }
+            self.streaming_asr_active = false;
+        }
+        if let Some(mut seg) = self.seg_recorder.take() {
+            seg.stop();
+            for seg_path in seg.collect_ready_segments(true) {
+                self.emit_record_ready(&seg_path, "realtime");
+            }
+        }
     }
 
     pub fn has_enough_disk(&self) -> bool {
@@ -224,33 +300,9 @@ impl RecordingSession {
         self.tr_mode = desired.to_string();
 
         if desired == "realtime" {
-            if self.seg_recorder.is_none() && !self.stream_url.is_empty() {
-                if !self.has_enough_disk() {
-                    return Some(format!(
-                        "磁盘剩余空间不足 {} GB，无法开启边播边转",
-                        self.prefs.min_free_gb
-                    ));
-                }
-                match LiveRecorder::start_segmented_audio(
-                    &self.ffmpeg_path,
-                    &self.stream_url,
-                    &self.dl_dir,
-                    &self.anchor_label,
-                    self.platform.referer(),
-                ) {
-                    Ok(seg) => {
-                        self.seg_recorder = Some(seg);
-                    }
-                    Err(e) => {
-                        return Some(format!("开启边播边转失败：{e}"));
-                    }
-                }
-            }
-        } else if let Some(mut seg) = self.seg_recorder.take() {
-            seg.stop();
-            for seg_path in seg.collect_ready_segments(true) {
-                self.emit_record_ready(&seg_path, "realtime");
-            }
+            return self.start_realtime_transcribe();
+        } else {
+            self.stop_realtime_transcribe();
         }
         None
     }
@@ -340,12 +392,7 @@ impl RecordingSession {
             finished_paths = paths;
         }
 
-        if let Some(mut seg) = self.seg_recorder.take() {
-            seg.stop();
-            for seg_path in seg.collect_ready_segments(true) {
-                self.emit_record_ready(&seg_path, "realtime");
-            }
-        }
+        self.stop_realtime_transcribe();
 
         if self.tr_mode == "after_live" {
             for path in &finished_paths {
@@ -418,6 +465,17 @@ impl RecordingSession {
             file_path: path.display().to_string(),
             mode: mode.to_string(),
         }));
+    }
+}
+
+impl Drop for RecordingSession {
+    fn drop(&mut self) {
+        if self.streaming_asr_active {
+            if let Some(handler) = &self.realtime_asr {
+                handler.stop_stream(&self.room_key);
+            }
+            self.streaming_asr_active = false;
+        }
     }
 }
 

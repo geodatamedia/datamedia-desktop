@@ -79,7 +79,7 @@ fn config_file_path() -> Result<PathBuf, String> {
 }
 
 fn normalize_config(mut cfg: WhisperConfig) -> WhisperConfig {
-    if cfg.provider != "cloud" && cfg.provider != "local" {
+    if cfg.provider != "cloud" && cfg.provider != "local" && cfg.provider != "tinyasr" {
         cfg.provider = "cloud".to_string();
     }
     if cfg.language.trim().is_empty() {

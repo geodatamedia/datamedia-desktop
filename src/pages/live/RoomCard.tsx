@@ -8,32 +8,38 @@ import {
   PlayCircleOutlined,
   SettingOutlined,
   StopOutlined,
+  ThunderboltOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import { Button, Popconfirm, Space, Tag, Tooltip } from "antd";
+import { memo } from "react";
 
-import type { LiveRoomSnapshot } from "../../api";
+import type { LiveAsrCaptionEvent, LiveRoomSnapshot } from "../../api";
 import { formatBytes } from "../../format";
 import { formatLiveDuration, PLATFORM_META, QUALITY_META, STATUS_META } from "./constants";
 
 interface RoomCardProps {
   room: LiveRoomSnapshot;
+  liveCaption?: LiveAsrCaptionEvent;
   onStart: (id: string) => void;
   onStop: (id: string) => void;
   onToggleRec: (room: LiveRoomSnapshot) => void;
   onFocus: (id: string) => void;
+  onOpenCaption: (id: string) => void;
   onRevealRecord: (path: string) => void;
   onTranscribeRecord: (room: LiveRoomSnapshot) => void;
   onEdit: (room: LiveRoomSnapshot) => void;
   onRemove: (id: string) => void;
 }
 
-export default function RoomCard({
+function RoomCard({
   room: r,
+  liveCaption,
   onStart,
   onStop,
   onToggleRec,
   onFocus,
+  onOpenCaption,
   onRevealRecord,
   onTranscribeRecord,
   onEdit,
@@ -44,7 +50,8 @@ export default function RoomCard({
   const meta = STATUS_META[r.status] || { label: r.status, color: "default" };
   const plat = r.platform || "douyin";
   const platMeta = PLATFORM_META[plat] || { label: plat, color: "default" };
-  const isDouyin = plat === "douyin";
+  const supportsDanmaku = plat === "douyin" || plat === "bilibili";
+  const giftUnitLabel = plat === "bilibili" ? "累计电池" : "累计抖币";
 
   return (
     <div className={`dm-live-card${r.recording ? " is-recording" : ""}`}>
@@ -132,12 +139,50 @@ export default function RoomCard({
         </div>
       )}
 
+      {/* 紧凑单行实时字幕条（点击直达实时口播） */}
+      {liveCaption && (liveCaption.active || liveCaption.committedSegments.length > 0) ? (
+        <button
+          type="button"
+          onClick={() => onOpenCaption(r.id)}
+          style={{
+            width: "100%",
+            textAlign: "left",
+            padding: "6px 10px",
+            borderRadius: 8,
+            border: "1px solid rgba(124, 58, 237, 0.2)",
+            background: "rgba(124, 58, 237, 0.05)",
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            minWidth: 0,
+          }}
+          title="点击查看完整实时口播字幕"
+        >
+          <ThunderboltOutlined style={{ color: "#7c3aed", fontSize: 12, flexShrink: 0 }} />
+          <span
+            style={{
+              fontSize: 12,
+              color: "var(--dm-text)",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              flex: 1,
+            }}
+          >
+            {liveCaption.partialText ||
+              liveCaption.committedSegments[liveCaption.committedSegments.length - 1]?.text ||
+              "实时字幕聆听中..."}
+          </span>
+        </button>
+      ) : null}
+
       {/* 实时数据指标 */}
       <div
         className="tabular-nums"
         style={{
           display: "grid",
-          gridTemplateColumns: isDouyin ? "1fr 1fr 1fr" : "1fr 1fr",
+          gridTemplateColumns: supportsDanmaku ? "1fr 1fr 1fr" : "1fr 1fr",
           gap: 8,
           padding: "8px 10px",
           borderRadius: 8,
@@ -149,14 +194,14 @@ export default function RoomCard({
           <div style={{ opacity: 0.6, fontSize: 11 }}>在线人数</div>
           <div style={{ fontWeight: 700 }}>{r.viewerCount.toLocaleString()}</div>
         </div>
-        {isDouyin ? (
+        {supportsDanmaku ? (
           <>
             <div>
               <div style={{ opacity: 0.6, fontSize: 11 }}>累计弹幕</div>
               <div style={{ fontWeight: 700 }}>{r.chatCount.toLocaleString()}</div>
             </div>
             <div>
-              <div style={{ opacity: 0.6, fontSize: 11 }}>累计抖币</div>
+              <div style={{ opacity: 0.6, fontSize: 11 }}>{giftUnitLabel}</div>
               <div style={{ fontWeight: 700, color: "#d97706" }}>
                 {r.diamondTotal.toLocaleString()}
               </div>
@@ -191,9 +236,14 @@ export default function RoomCard({
               {r.recording ? "停录" : "开录"}
             </Button>
           ) : null}
-          {isDouyin ? (
+          {supportsDanmaku ? (
             <Button size="small" icon={<EyeOutlined />} onClick={() => onFocus(r.id)}>
               动态
+            </Button>
+          ) : r.transcribeMode === "realtime" ||
+            (liveCaption && (liveCaption.active || liveCaption.committedSegments.length > 0)) ? (
+            <Button size="small" icon={<ThunderboltOutlined />} onClick={() => onOpenCaption(r.id)}>
+              字幕
             </Button>
           ) : null}
         </Space>
@@ -232,3 +282,5 @@ export default function RoomCard({
     </div>
   );
 }
+
+export default memo(RoomCard);

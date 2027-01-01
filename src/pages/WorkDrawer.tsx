@@ -226,14 +226,36 @@ export default function WorkDrawer({
     let failedCount = 0;
     let processed = 0;
 
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const resolveWithRetry = async (epId: string): Promise<MediaPlan> => {
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (cancelBatchRef.current) throw new Error("已取消");
+        if (attempt > 0) {
+          await sleep(attempt === 1 ? 650 : 1500);
+        }
+        try {
+          return await resolveMedia(work.platform, work.id, epId);
+        } catch (err) {
+          if (isAuthError(err)) throw err;
+          lastErr = err;
+        }
+      }
+      throw lastErr;
+    };
+
     for (let i = 0; i < targets.length; i += 1) {
       if (cancelBatchRef.current) break;
       const ep = targets[i];
+      if (i > 0) {
+        // 批量解析集间轻微节流，避免连续瞬时打满上游/代理 QPS
+        await sleep(260);
+      }
       try {
         const plan =
           i === 0 && prefetchedFirstPlan
             ? prefetchedFirstPlan
-            : await resolveMedia(work.platform, work.id, ep.id);
+            : await resolveWithRetry(ep.id);
         rememberQualities(plan);
         const chosen = pickVariant(plan, chosenQualityKey);
         const target = resolvePlanDownloadSources(plan, chosen);

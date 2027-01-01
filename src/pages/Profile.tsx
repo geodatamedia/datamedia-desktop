@@ -6,7 +6,7 @@ import {
   SwapOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Empty, Select, Space, Table, Tag } from "antd";
+import { Alert, Button, Empty, Select, Space, Table, Tag, Tooltip } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -20,6 +20,38 @@ import {
 import { errorText } from "../format";
 
 const PAGE_SIZE = 15;
+
+const FALLBACK_TYPE_LABELS: Record<string, string> = {
+  drama_catalog_deduct: "短剧榜单",
+  drama_search_deduct: "短剧搜索",
+  drama_detail_deduct: "短剧解析",
+  drama_play_deduct: "短剧播放",
+  audio_to_text: "语音转文本",
+  video_to_text: "视频转文本",
+  recharge: "积分充值",
+  checkin: "每日签到",
+  refund: "积分退回",
+};
+
+function resolveCreditTypeMeta(
+  code: string,
+  map: Map<string, string>,
+): { label: string; color: string } {
+  const label = map.get(code) || FALLBACK_TYPE_LABELS[code] || code;
+  if (label.includes("充值") || label.includes("签到") || label.includes("退回") || label.includes("赠送")) {
+    return { label, color: "green" };
+  }
+  if (label.includes("转文本")) {
+    return { label, color: "purple" };
+  }
+  if (label.includes("短剧")) {
+    return { label, color: "blue" };
+  }
+  if (label.includes("视频号") || label.includes("抖音")) {
+    return { label, color: "cyan" };
+  }
+  return { label, color: "default" };
+}
 
 export default function Profile({
   active,
@@ -158,7 +190,7 @@ export default function Profile({
                   ? profile?.membership.expires_at
                     ? `会员有效期至 ${profile.membership.expires_at.slice(0, 10)}`
                     : "已登录，可使用官方云端转录与全部在线服务"
-                  : "登录后可查看可用积分与积分流水，本地 Whisper 离线转录无需登录"}
+                  : "登录后可查看可用积分与积分流水，本地 TinyASR / Whisper 离线转录无需登录"}
               </div>
             </div>
           </div>
@@ -199,7 +231,7 @@ export default function Profile({
               <Tag color="purple" style={{ margin: 0, fontSize: 11 }}>DataMedia 官方</Tag>
             </Space>
             <div style={{ fontSize: 12, color: "var(--dm-text-secondary)", marginTop: 4 }}>
-              按音视频时长计费，不足 1 分钟按 1 分钟计；会员优先消耗当月免费分钟数，也可切换本地 Whisper 免费离线转录
+              按音视频时长计费，不足 1 分钟按 1 分钟计；会员优先消耗当月免费分钟数，也可切换本地 TinyASR / Whisper 免费离线转录
             </div>
           </div>
           <Space size={12} wrap>
@@ -257,7 +289,8 @@ export default function Profile({
         ) : (
           <Table<CreditRecordItem>
             rowKey="id"
-            size="small"
+            size="middle"
+            tableLayout="fixed"
             loading={loading}
             dataSource={records}
             locale={{
@@ -278,9 +311,16 @@ export default function Profile({
               {
                 title: "时间",
                 dataIndex: "created_at",
-                width: 160,
+                width: 162,
                 render: (v: string) => (
-                  <span className="tabular-nums" style={{ fontSize: 12, color: "var(--dm-text-secondary)" }}>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      fontSize: 12,
+                      color: "var(--dm-text-secondary)",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
                     {v}
                   </span>
                 ),
@@ -288,18 +328,42 @@ export default function Profile({
               {
                 title: "类型",
                 dataIndex: "change_type",
-                width: 130,
-                render: (v: string) => (
-                  <Tag style={{ margin: 0, fontSize: 11 }}>{typeLabelMap.get(v) || v}</Tag>
-                ),
+                width: 136,
+                render: (v: string) => {
+                  const meta = resolveCreditTypeMeta(v, typeLabelMap);
+                  return (
+                    <Tag color={meta.color} style={{ margin: 0, fontSize: 11.5, whiteSpace: "nowrap" }}>
+                      {meta.label}
+                    </Tag>
+                  );
+                },
               },
               {
                 title: "说明",
                 dataIndex: "change_reason",
-                render: (v: string) => <span style={{ fontSize: 12.5 }}>{v || "—"}</span>,
+                ellipsis: { showTitle: false },
+                render: (v: string) =>
+                  v ? (
+                    <Tooltip title={v} placement="topLeft">
+                      <span
+                        style={{
+                          fontSize: 12.5,
+                          color: "var(--dm-text)",
+                          display: "block",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {v}
+                      </span>
+                    </Tooltip>
+                  ) : (
+                    <span style={{ opacity: 0.45 }}>—</span>
+                  ),
               },
               {
-                title: "积分变动",
+                title: <span style={{ whiteSpace: "nowrap" }}>积分变动</span>,
                 dataIndex: "change_credit",
                 width: 96,
                 align: "right",
@@ -308,7 +372,8 @@ export default function Profile({
                     className="tabular-nums"
                     style={{
                       fontWeight: 700,
-                      color: v > 0 ? "var(--dm-success)" : v < 0 ? "var(--dm-danger)" : "var(--dm-text-secondary)",
+                      whiteSpace: "nowrap",
+                      color: v > 0 ? "var(--dm-success)" : v < 0 ? "var(--dm-danger)" : "var(--dm-text-muted)",
                     }}
                   >
                     {v > 0 ? `+${v}` : v}
@@ -316,12 +381,19 @@ export default function Profile({
                 ),
               },
               {
-                title: "变动后余额",
+                title: <span style={{ whiteSpace: "nowrap" }}>变动后余额</span>,
                 dataIndex: "change_after",
-                width: 96,
+                width: 108,
                 align: "right",
                 render: (v: number) => (
-                  <span className="tabular-nums" style={{ fontSize: 12, color: "var(--dm-text-secondary)" }}>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      fontSize: 12.5,
+                      color: "var(--dm-text-secondary)",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
                     {v.toLocaleString("zh-CN")}
                   </span>
                 ),

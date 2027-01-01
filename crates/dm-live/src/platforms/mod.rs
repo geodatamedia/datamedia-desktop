@@ -2,7 +2,7 @@
 //! 每个平台独立子模块，通过统一的 `Platform` 枚举与 `resolve_platform_room` 调度，
 //! 新增平台只需添加一个子模块并注册到 `Platform`。
 
-mod bilibili;
+pub mod bilibili;
 mod huya;
 mod kuaishou;
 mod tiktok;
@@ -90,7 +90,7 @@ impl Platform {
 
     /// 是否支持 WebSocket 实时弹幕/礼物推送。
     pub const fn supports_danmaku(self) -> bool {
-        matches!(self, Self::Douyin)
+        matches!(self, Self::Douyin | Self::Bilibili)
     }
 
     /// 提取房间标识（用于去重与界面展示）。

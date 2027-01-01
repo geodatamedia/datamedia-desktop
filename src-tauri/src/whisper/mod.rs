@@ -2,8 +2,8 @@
 
 mod config;
 mod installer;
-mod runner;
-mod types;
+pub(crate) mod runner;
+pub(crate) mod types;
 
 pub use config::{get_status, load_config, save_config};
 pub use installer::{delete_model, download_model, import_model_file, install_engine};

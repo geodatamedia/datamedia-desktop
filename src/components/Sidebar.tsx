@@ -2,6 +2,8 @@ import {
   DownloadOutlined,
   FileTextOutlined,
   FireOutlined,
+  GlobalOutlined,
+  InfoCircleOutlined,
   LinkOutlined,
   LogoutOutlined,
   MoonOutlined,
@@ -9,6 +11,7 @@ import {
   ScissorOutlined,
   SearchOutlined,
   SettingOutlined,
+  SoundOutlined,
   SunOutlined,
   SwapOutlined,
   TeamOutlined,
@@ -21,6 +24,7 @@ import type { ReactNode } from "react";
 import type { Page, UserProfile } from "../api";
 import brandLogoUrl from "../assets/brand-logo.png";
 import { formatSpeed } from "../format";
+import type { SettingsTab } from "../pages/Settings";
 import type { ThemeMode } from "../theme";
 
 interface NavItem {
@@ -48,14 +52,16 @@ const MEDIA_TOOL_ITEMS: NavItem[] = [
   { key: "media-local", label: "本地转音频 / GIF", icon: <ScissorOutlined /> },
 ];
 
-const CONTENT_TOOL_ITEMS: NavItem[] = [
+const TASK_CENTER_ITEMS: NavItem[] = [
+  { key: "list", label: "下载列表", icon: <DownloadOutlined /> },
   { key: "transcribe", label: "转文本", icon: <FileTextOutlined /> },
 ];
 
-const MANAGE_ITEMS: NavItem[] = [
-  { key: "list", label: "下载列表", icon: <DownloadOutlined /> },
-  { key: "profile", label: "个人中心", icon: <UserOutlined /> },
-  { key: "settings", label: "设置", icon: <SettingOutlined /> },
+const SETTINGS_SUB_ITEMS: { tab: SettingsTab; label: string; icon: ReactNode }[] = [
+  { tab: "general", label: "基础设置", icon: <SettingOutlined /> },
+  { tab: "transcribe", label: "语音模型", icon: <SoundOutlined /> },
+  { tab: "network", label: "网络代理", icon: <GlobalOutlined /> },
+  { tab: "about", label: "软件更新", icon: <InfoCircleOutlined /> },
 ];
 
 function BrandLogo() {
@@ -84,6 +90,7 @@ function BrandLogo() {
 
 export default function Sidebar({
   page,
+  settingsTab,
   hasUpdate,
   activeCount,
   totalSpeed,
@@ -92,12 +99,14 @@ export default function Sidebar({
   account,
   profile,
   onNavigate,
+  onOpenSettingsTab,
   onToggleTheme,
   onOpenLogin,
   onOpenCreditHistory,
   onLogout,
 }: {
   page: Page;
+  settingsTab: SettingsTab;
   hasUpdate: boolean;
   activeCount: number;
   totalSpeed: number;
@@ -106,6 +115,7 @@ export default function Sidebar({
   account: string;
   profile: UserProfile | null;
   onNavigate: (next: Page) => void;
+  onOpenSettingsTab: (tab: SettingsTab) => void;
   onToggleTheme: () => void;
   onOpenLogin: () => void;
   onOpenCreditHistory: () => void;
@@ -156,9 +166,48 @@ export default function Sidebar({
       <nav className="dm-sidebar-nav" aria-label="主导航">
         {renderNavGroup("短剧助手", DISCOVER_ITEMS)}
         {renderNavGroup("直播助手", DOUYIN_ITEMS)}
-        {renderNavGroup("内容工具", CONTENT_TOOL_ITEMS)}
+        {renderNavGroup("任务中心", TASK_CENTER_ITEMS)}
         {SHOW_MEDIA_TOOL_MENUS ? renderNavGroup("音视频工具", MEDIA_TOOL_ITEMS) : null}
-        {renderNavGroup("传输与系统", MANAGE_ITEMS)}
+        <div>
+          <div className="dm-nav-group-label">系统与设置</div>
+          <div className="dm-nav-list">
+            <button
+              type="button"
+              data-track="sidebar.nav.profile"
+              className={`dm-nav-item${page === "profile" ? " is-active" : ""}`}
+              onClick={() => onNavigate("profile")}
+            >
+              <span className="dm-nav-left">
+                <span className="dm-nav-icon" aria-hidden="true">
+                  <UserOutlined />
+                </span>
+                <span>个人中心</span>
+              </span>
+            </button>
+            {SETTINGS_SUB_ITEMS.map((item) => {
+              const isActive = page === "settings" && settingsTab === item.tab;
+              return (
+                <button
+                  key={item.tab}
+                  type="button"
+                  data-track={`sidebar.nav.settings.${item.tab}`}
+                  className={`dm-nav-item${isActive ? " is-active" : ""}`}
+                  onClick={() => onOpenSettingsTab(item.tab)}
+                >
+                  <span className="dm-nav-left">
+                    <span className="dm-nav-icon" aria-hidden="true">
+                      {item.icon}
+                    </span>
+                    <span>{item.label}</span>
+                  </span>
+                  {item.tab === "about" && hasUpdate ? (
+                    <span className="dm-update-dot" aria-hidden="true" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </nav>
 
       <div className="dm-sidebar-footer">

@@ -1,5 +1,4 @@
 import {
-  AlertOutlined,
   AppstoreOutlined,
   AudioOutlined,
   ControlOutlined,
@@ -14,6 +13,7 @@ import {
   SettingOutlined,
   StopOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
   UnorderedListOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
@@ -24,7 +24,6 @@ import {
   Button,
   Checkbox,
   Collapse,
-  Drawer,
   Empty,
   Input,
   InputNumber,
@@ -44,7 +43,6 @@ import {
   douyinListAccounts,
   isDesktop,
   liveAddRooms,
-  liveClearEvents,
   liveExportEventsCsv,
   liveFocusRoom,
   liveGetDashboard,
@@ -58,23 +56,29 @@ import {
   liveStopRoom,
   liveToggleRecording,
   liveUpdateRoomRules,
+  onLiveAsrCaption,
   onLiveEvent,
   onLiveSnapshot,
   revealPath,
+  tinyasrGetLiveCaptions,
+  tinyasrGetStatus,
+  whisperGetStatus,
   type DouyinAccount,
+  type LiveAsrCaptionEvent,
   type LiveDashboardSnapshot,
   type LiveEventRow,
   type LiveRecordPrefs,
   type LiveRecordingRow,
   type LiveRoomSnapshot,
   type Page,
+  type TinyAsrStatus,
+  type WhisperStatus,
 } from "../api";
 import { errorText, formatBytes } from "../format";
 import { transcribeQueue } from "../lib/transcribeQueue";
 import {
   ADD_PRESETS,
   formatLiveDuration,
-  formatTime,
   PLATFORM_META,
   QUALITY_META,
   STATUS_META,
@@ -83,13 +87,16 @@ import {
 import RecordPrefsDrawer from "./live/RecordPrefsDrawer";
 import RecordingsLibrary from "./live/RecordingsLibrary";
 import RoomCard from "./live/RoomCard";
+import RoomDetailDrawer from "./live/RoomDetailDrawer";
 
 export default function LiveMonitor({
   active,
   onNavigate,
+  onOpenEngineSettings,
 }: {
   active: boolean;
   onNavigate: (next: Page) => void;
+  onOpenEngineSettings?: () => void;
 }) {
   const { message } = AntApp.useApp();
 
@@ -145,11 +152,14 @@ export default function LiveMonitor({
   const [editMinDiamond, setEditMinDiamond] = useState<number>(0);
   const [savingRules, setSavingRules] = useState(false);
 
-  // 单间动态抽屉
+  // 单间动态抽屉 & 实时字幕状态
   const [focusedRoomId, setFocusedRoomId] = useState<string | null>(null);
   const [eventTab, setEventTab] = useState<string>("all");
   const [events, setEvents] = useState<LiveEventRow[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
+  const [liveCaptions, setLiveCaptions] = useState<Record<string, LiveAsrCaptionEvent>>({});
+  const [asrProvider, setAsrProvider] = useState<string>("cloud");
+  const [tinyasrReady, setTinyasrReady] = useState<boolean>(false);
   const focusedRoomIdRef = useRef<string | null>(null);
   const eventTabRef = useRef<string>("all");
   const eventSeqRef = useRef<number>(1);
@@ -191,7 +201,25 @@ export default function LiveMonitor({
     void loadRecordings();
     let unlistenSnap: (() => void) | undefined;
     let unlistenEv: (() => void) | undefined;
+    let unlistenCaption: (() => void) | undefined;
     let cancelled = false;
+
+    void tinyasrGetLiveCaptions()
+      .then((list) => {
+        if (cancelled) return;
+        const map: Record<string, LiveAsrCaptionEvent> = {};
+        for (const item of list) map[item.roomKey] = item;
+        setLiveCaptions(map);
+      })
+      .catch(() => {});
+
+    void onLiveAsrCaption((cap) => {
+      if (cancelled) return;
+      setLiveCaptions((prev) => ({ ...prev, [cap.roomKey]: cap }));
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenCaption = fn;
+    });
 
     void onLiveSnapshot((snap) => {
       if (!cancelled) setDashboard(snap);
@@ -241,6 +269,7 @@ export default function LiveMonitor({
       cancelled = true;
       unlistenSnap?.();
       unlistenEv?.();
+      unlistenCaption?.();
     };
   }, [loadDashboard, loadRecordings, message]);
 
@@ -275,12 +304,37 @@ export default function LiveMonitor({
     }
   }, [focusedRoomId, eventTab, loadRoomEvents]);
 
+  const focusedCaption = focusedRoomId ? liveCaptions[focusedRoomId] : undefined;
+
+  const loadAsrReady = useCallback(async () => {
+    if (!isDesktop) return;
+    try {
+      const [w, t]: [WhisperStatus | null, TinyAsrStatus | null] = await Promise.all([
+        whisperGetStatus().catch(() => null),
+        tinyasrGetStatus().catch(() => null),
+      ]);
+      if (w) setAsrProvider(w.config.provider);
+      setTinyasrReady(Boolean(t?.ready));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     if (active) {
       void loadDashboard();
+      void loadAsrReady();
       if (mainTab === "recordings") void loadRecordings();
+    } else {
+      setFocusedRoomId(null);
     }
-  }, [active, mainTab, loadDashboard, loadRecordings]);
+  }, [active, mainTab, loadDashboard, loadRecordings, loadAsrReady]);
+
+  useEffect(() => {
+    if (focusedRoomId) {
+      void loadAsrReady();
+    }
+  }, [focusedRoomId, loadAsrReady]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -475,11 +529,9 @@ export default function LiveMonitor({
       {/* 头部标题与核心操作 */}
       <div className="dm-page-header">
         <div>
-          {/* <h1 className="dm-page-title">多平台直播监控与录制</h1> */}
-          <h1 className="dm-page-title">抖音直播监控与录制</h1>
+          <h1 className="dm-page-title">多平台直播监控与录制</h1>
           <p className="dm-page-subtitle">
-            {/* 支持抖音、B站、快手、虎牙、小红书、TikTok 开播自动值守录制、分段封装与一键转文本 */}
-            支持抖音开播自动值守录制、分段封装与一键转文本
+            支持抖音、B站、快手、虎牙、小红书、TikTok 开播自动值守录制、分段封装与 TinyASR 边播边转实时字幕（抖音/B站支持实时弹幕礼物）
           </p>
         </div>
         <Space wrap>
@@ -547,14 +599,19 @@ export default function LiveMonitor({
         />
       ) : null}
 
-      {/* 统计概览 */}
-      <div className="dm-kpi-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(135px, 1fr))" }}>
+      {/* 统计概览（仅展示跨平台通用的运行状态，单平台收益与弹幕在各自房间卡片查看） */}
+      <div className="dm-kpi-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))" }}>
         {[
           { label: "监控房间", value: dashboard.totalRooms.toLocaleString() },
           { label: "直播中", value: dashboard.liveRooms.toLocaleString(), color: "var(--dm-success)" },
           { label: "正在录制", value: dashboard.recordingRooms.toLocaleString(), color: "var(--dm-danger)" },
-          { label: "累计弹幕", value: dashboard.totalChats.toLocaleString() },
-          { label: "累计抖币", value: dashboard.totalDiamonds.toLocaleString(), color: "var(--dm-warning)" },
+          {
+            label: "实时字幕中",
+            value: Object.values(liveCaptions)
+              .filter((c) => c.active)
+              .length.toLocaleString(),
+            color: "var(--dm-accent)",
+          },
           {
             label: "磁盘剩余",
             value: dashboard.diskFreeBytes > 0 ? formatBytes(dashboard.diskFreeBytes) : "—",
@@ -615,11 +672,11 @@ export default function LiveMonitor({
               options={[
                 { value: "all", label: "全部平台" },
                 { value: "douyin", label: "抖音" },
-                // { value: "bilibili", label: "B站" },
-                // { value: "kuaishou", label: "快手" },
-                // { value: "huya", label: "虎牙" },
-                // { value: "xiaohongshu", label: "小红书" },
-                // { value: "tiktok", label: "TikTok" },
+                { value: "bilibili", label: "B站" },
+                { value: "kuaishou", label: "快手" },
+                { value: "huya", label: "虎牙" },
+                { value: "xiaohongshu", label: "小红书" },
+                { value: "tiktok", label: "TikTok" },
               ]}
             />
             <Select
@@ -674,10 +731,15 @@ export default function LiveMonitor({
                 <RoomCard
                   key={r.id}
                   room={r}
+                  liveCaption={liveCaptions[r.id]}
                   onStart={(id) => void liveStartRoom(id)}
                   onStop={(id) => void liveStopRoom(id)}
                   onToggleRec={(room) => void handleToggleRec(room)}
                   onFocus={(id) => {
+                    setEventTab("all");
+                    setFocusedRoomId(id);
+                  }}
+                  onOpenCaption={(id) => {
                     setEventTab("all");
                     setFocusedRoomId(id);
                   }}
@@ -793,7 +855,9 @@ export default function LiveMonitor({
                   width: 260,
                   render: (_, r) => {
                     const running = r.status !== "idle";
-                    const isDouyin = (r.platform || "douyin") === "douyin";
+                    const plat = r.platform || "douyin";
+                    const supportsDanmaku = plat === "douyin" || plat === "bilibili";
+                    const cap = liveCaptions[r.id];
                     return (
                       <Space size={4} wrap>
                         <Button
@@ -814,7 +878,7 @@ export default function LiveMonitor({
                             {r.recording ? "停录" : "开录"}
                           </Button>
                         ) : null}
-                        {isDouyin ? (
+                        {supportsDanmaku ? (
                           <Button
                             size="small"
                             icon={<EyeOutlined />}
@@ -824,6 +888,19 @@ export default function LiveMonitor({
                             }}
                           >
                             动态
+                          </Button>
+                        ) : null}
+                        {r.transcribeMode === "realtime" ||
+                        (cap && (cap.active || cap.committedSegments.length > 0)) ? (
+                          <Button
+                            size="small"
+                            icon={<ThunderboltOutlined />}
+                            onClick={() => {
+                              setEventTab("all");
+                              setFocusedRoomId(r.id);
+                            }}
+                          >
+                            字幕
                           </Button>
                         ) : null}
                         <Tooltip title="房间设置">
@@ -880,8 +957,7 @@ export default function LiveMonitor({
               rows={4}
               value={addText}
               onChange={(e) => setAddText(e.target.value)}
-              // placeholder={"https://live.douyin.com/123456789\nhttps://live.bilibili.com/21452505\nhttps://live.kuaishou.com/u/主播ID\nhttps://www.huya.com/660000\nhttps://www.tiktok.com/@username/live"}
-              placeholder={"https://live.douyin.com/123456789\n或直接输入抖音直播间房间号"}
+              placeholder={"https://live.douyin.com/123456789\nhttps://live.bilibili.com/21452505\nhttps://live.kuaishou.com/u/主播ID\nhttps://www.huya.com/660000\nhttps://www.tiktok.com/@username/live"}
             />
           </div>
 
@@ -945,7 +1021,7 @@ export default function LiveMonitor({
                           options={[
                             { value: "none", label: "不转文本" },
                             { value: "after_live", label: "下播自动转文本" },
-                            { value: "realtime", label: "边播边转（每分钟出字）" },
+                            { value: "realtime", label: "边播边转（TinyASR 秒级实时字幕）" },
                           ]}
                         />
                       </div>
@@ -1101,7 +1177,7 @@ export default function LiveMonitor({
               options={[
                 { value: "none", label: "不转文本" },
                 { value: "after_live", label: "下播自动转文本（播完统一生成文稿）" },
-                { value: "realtime", label: "边播边转（每分钟自动分段出字）" },
+                { value: "realtime", label: "边播边转（TinyASR 秒级实时字幕 / 其他引擎每分钟分段）" },
               ]}
             />
           </div>
@@ -1135,125 +1211,28 @@ export default function LiveMonitor({
         onSaved={(saved) => setRecordPrefs(saved)}
       />
 
-      {/* 单间互动动态抽屉 */}
-      <Drawer
-        title={
-          focusedRoom ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>{focusedRoom.anchorName || `直播间 ${focusedRoom.webRid}`}</span>
-              <Tag color={(STATUS_META[focusedRoom.status] || { color: "default" }).color}>
-                {(STATUS_META[focusedRoom.status] || { label: focusedRoom.status }).label}
-              </Tag>
-              <span style={{ fontSize: 12, opacity: 0.65 }}>
-                在线 {focusedRoom.viewerCount.toLocaleString()} · 抖币{" "}
-                {focusedRoom.diamondTotal.toLocaleString()}
-              </span>
-            </div>
-          ) : (
-            "直播间动态"
-          )
-        }
-        open={Boolean(focusedRoomId)}
+      {/* 单间盯盘工作台抽屉（左实时口播 + 右互动弹幕 + 顶部快捷控制） */}
+      <RoomDetailDrawer
+        room={focusedRoom}
+        events={events}
+        loadingEvents={loadingEvents}
+        eventTab={eventTab}
+        onEventTabChange={setEventTab}
+        liveCaption={focusedCaption}
+        asrProvider={asrProvider}
+        tinyasrReady={tinyasrReady}
         onClose={() => setFocusedRoomId(null)}
-        size="large"
-        extra={
-          focusedRoomId ? (
-            <Space>
-              <Button
-                size="small"
-                icon={<DownloadOutlined />}
-                onClick={() => void handleExport(focusedRoomId)}
-              >
-                导出表格
-              </Button>
-              <Popconfirm
-                title="清空该直播间的历史记录？"
-                onConfirm={() =>
-                  void liveClearEvents(focusedRoomId).then(() => {
-                    setEvents([]);
-                    message.success("已清空");
-                  })
-                }
-              >
-                <Button size="small" danger>
-                  清空记录
-                </Button>
-              </Popconfirm>
-            </Space>
-          ) : null
-        }
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, height: "100%" }}>
-          <Segmented
-            value={eventTab}
-            onChange={(val) => setEventTab(String(val))}
-            options={[
-              { value: "all", label: "全部动态" },
-              { value: "chat", label: "弹幕" },
-              { value: "gift", label: "礼物" },
-              { value: "alert", label: "仅看提醒" },
-            ]}
-          />
-          <div
-            style={{
-              flex: 1,
-              overflowY: "auto",
-              display: "flex",
-              flexDirection: "column",
-              gap: 6,
-            }}
-          >
-            {loadingEvents ? (
-              <div style={{ padding: 24, textAlign: "center", opacity: 0.6 }}>加载中...</div>
-            ) : events.length === 0 ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无弹幕或礼物记录" />
-            ) : (
-              events.map((ev) => (
-                <div
-                  key={`${ev.id}-${ev.createdAt}`}
-                  style={{
-                    padding: "8px 10px",
-                    borderRadius: 8,
-                    fontSize: 13,
-                    border: ev.isAlert
-                      ? "1px solid rgba(220,38,38,0.45)"
-                      : "1px solid var(--dm-border, rgba(148,163,184,0.16))",
-                    background: ev.isAlert
-                      ? "rgba(220,38,38,0.08)"
-                      : ev.eventType === "gift"
-                        ? "rgba(217,119,6,0.08)"
-                        : "transparent",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <span style={{ fontSize: 11, opacity: 0.5, fontFamily: "monospace" }}>
-                      {formatTime(ev.createdAt)}
-                    </span>
-                    {ev.eventType === "gift" ? (
-                      <Tag color="gold" style={{ margin: 0 }}>
-                        礼物
-                      </Tag>
-                    ) : ev.eventType === "chat" ? (
-                      <Tag color="blue" style={{ margin: 0 }}>
-                        弹幕
-                      </Tag>
-                    ) : (
-                      <Tag style={{ margin: 0 }}>互动</Tag>
-                    )}
-                    {ev.isAlert ? (
-                      <Tag color="red" icon={<AlertOutlined />} style={{ margin: 0 }}>
-                        提醒
-                      </Tag>
-                    ) : null}
-                    <span style={{ fontWeight: 600 }}>{ev.userName || ev.userId || "匿名观众"}</span>
-                    <span>{ev.content}</span>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </Drawer>
+        onToggleRec={(room) => void handleToggleRec(room)}
+        onEditRoom={openEditRules}
+        onExportCsv={(id) => void handleExport(id)}
+        onClearedEvents={() => setEvents([])}
+        onRefreshDashboard={loadDashboard}
+        onOpenEngineSettings={() => {
+          if (onOpenEngineSettings) onOpenEngineSettings();
+          else onNavigate("settings");
+        }}
+        onOpenTranscribeCenter={() => onNavigate("transcribe")}
+      />
     </div>
   );
 }

@@ -246,12 +246,27 @@ jobs:
           \) -exec cp -v {} release-assets/ \;
 
           PREV_TAG="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
+          TAG_MSG="$(git for-each-ref --format='%(contents)' "refs/tags/${GITHUB_REF_NAME}" | sed '/^[[:space:]]*$/d' || true)"
           if [ -n "$PREV_TAG" ]; then
-            NOTES="$(git log --pretty=format:'- %s' "${PREV_TAG}..${GITHUB_REF_NAME}")"
+            COMMIT_LOG="$(git log --no-merges --pretty=format:'- %s (%h)' "${PREV_TAG}..${GITHUB_REF_NAME}")"
           else
-            NOTES="$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}" | sed '/^$/d')"
+            COMMIT_LOG="$(git log --no-merges -n 20 --pretty=format:'- %s (%h)' "${GITHUB_REF_NAME}")"
           fi
-          export RELEASE_NOTES="$NOTES"
+
+          {
+            if [ -n "$TAG_MSG" ]; then
+              printf '%s\n\n' "$TAG_MSG"
+            fi
+            if [ -n "$COMMIT_LOG" ]; then
+              printf '### 更新内容\n\n%s\n' "$COMMIT_LOG"
+            fi
+            if [ -n "$PREV_TAG" ]; then
+              printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
+                "${GITHUB_REPOSITORY}" "${PREV_TAG}" "${GITHUB_REF_NAME}"
+            fi
+          } > release-notes.md
+
+          export RELEASE_NOTES="${COMMIT_LOG:-$TAG_MSG}"
 
           node scripts/generate-latest-json.mjs \
             --assets-dir release-assets \
@@ -264,6 +279,7 @@ jobs:
             sha256sum *.dmg *.app.tar.gz *.deb *.exe 2>/dev/null > SHA256SUMS.txt || true
           )
           ls -lh release-assets
+          cat release-notes.md
           cat release-assets/latest.json
 
       - name: Create GitHub Release
@@ -271,6 +287,8 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: DataMedia Desktop ${{ github.ref_name }}
-          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          body_path: release-notes.md
+          generate_release_notes: false
           fail_on_unmatched_files: true
           files: release-assets/*

@@ -10,6 +10,7 @@ import {
   isAuthError,
   pollGatewayTask,
   prepareAudioForTranscribe,
+  transcribeLocalTinyAsr,
   transcribeLocalWhisper,
   uploadFileToPresignedUrl,
   type TranscribeProvider,
@@ -126,12 +127,27 @@ const localWhisperProvider: TranscribeProviderAdapter = {
   },
 };
 
+const localTinyAsrProvider: TranscribeProviderAdapter = {
+  id: "tinyasr",
+  async run(task, ctx) {
+    await ctx.onProgress({ status: "preparing", percent: 12, error: null });
+    const result = await transcribeLocalTinyAsr(task.id, task.filePath);
+    return {
+      transcript: result.text || "已完成 TinyASR 识别，未检测到有效语音内容。",
+      segmentsJson: result.segmentsJson || "[]",
+      durationSec: result.durationSec || null,
+    };
+  },
+};
+
 export const TRANSCRIBE_PROVIDERS: Record<TranscribeProvider, TranscribeProviderAdapter> = {
   cloud: cloudProvider,
+  tinyasr: localTinyAsrProvider,
   local: localWhisperProvider,
 };
 
 export function resolveTranscribeProvider(id: string | undefined): TranscribeProviderAdapter {
+  if (id === "tinyasr") return TRANSCRIBE_PROVIDERS.tinyasr;
   if (id === "local") return TRANSCRIBE_PROVIDERS.local;
   return TRANSCRIBE_PROVIDERS.cloud;
 }

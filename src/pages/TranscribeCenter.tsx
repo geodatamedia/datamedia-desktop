@@ -9,6 +9,7 @@ import {
   ReloadOutlined,
   SearchOutlined,
   SettingOutlined,
+  ThunderboltOutlined,
 } from "@ant-design/icons";
 import {
   App as AntApp,
@@ -29,9 +30,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   isDesktop,
   pickMediaFile,
+  tinyasrGetStatus,
   transcribeExportText,
   whisperGetStatus,
   whisperSaveConfig,
+  type TinyAsrStatus,
   type TranscribeTaskRow,
   type WhisperStatus,
 } from "../api";
@@ -59,6 +62,7 @@ export default function TranscribeCenter({
 
   const [tasks, setTasks] = useState<TranscribeTaskRow[]>([]);
   const [whisperStatus, setWhisperStatus] = useState<WhisperStatus | null>(null);
+  const [tinyasrStatus, setTinyasrStatus] = useState<TinyAsrStatus | null>(null);
   const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [keyword, setKeyword] = useState("");
   const [selectedIds, setSelectedIds] = useState<React.Key[]>([]);
@@ -69,7 +73,12 @@ export default function TranscribeCenter({
   const loadWhisperStatus = useCallback(async () => {
     if (!isDesktop) return;
     try {
-      setWhisperStatus(await whisperGetStatus());
+      const [w, t] = await Promise.all([
+        whisperGetStatus(),
+        tinyasrGetStatus().catch(() => null),
+      ]);
+      setWhisperStatus(w);
+      if (t) setTinyasrStatus(t);
     } catch {
       // 后端未就绪时回落为默认云端展示
     }
@@ -131,7 +140,32 @@ export default function TranscribeCenter({
   };
 
   const handlePickLocal = async () => {
-    if (whisperStatus?.config.provider === "local" && !whisperStatus.ready) {
+    const provider = whisperStatus?.config.provider;
+    if (provider === "tinyasr" && !tinyasrStatus?.ready) {
+      modal.confirm({
+        title: "TinyASR 尚未下载语音模型",
+        content: "内置引擎已就绪，只需下载约 35 MB 的中文轻量模型即可免费离线转写（并支持直播实时字幕）。",
+        okText: "前往下载模型",
+        cancelText: "改用官方云端",
+        onOk: () => onOpenEngineSettings(),
+        onCancel: async () => {
+          if (!whisperStatus) return;
+          try {
+            const updated = await whisperSaveConfig({
+              ...whisperStatus.config,
+              provider: "cloud",
+            });
+            setWhisperStatus(updated);
+            message.success("已切换为 DataMedia 官方云端转录");
+            await pickAndEnqueueLocal();
+          } catch (e) {
+            message.error(errorText(e));
+          }
+        },
+      });
+      return;
+    }
+    if (provider === "local" && !whisperStatus?.ready) {
       modal.confirm({
         title: "本地 Whisper 尚未完成安装",
         content: "请先完成本地引擎与模型安装，或临时切换为 DataMedia 官方云端转录。",
@@ -139,6 +173,7 @@ export default function TranscribeCenter({
         cancelText: "改用官方云端",
         onOk: () => onOpenEngineSettings(),
         onCancel: async () => {
+          if (!whisperStatus) return;
           try {
             const updated = await whisperSaveConfig({
               ...whisperStatus.config,
@@ -199,13 +234,29 @@ export default function TranscribeCenter({
     }
   };
 
-  const isLocalEngine = whisperStatus?.config.provider === "local";
-  const localReady = Boolean(whisperStatus?.ready);
-  const engineTooltip = isLocalEngine
+  const currentProvider = whisperStatus?.config.provider || "cloud";
+  const isTinyAsr = currentProvider === "tinyasr";
+  const isLocalWhisper = currentProvider === "local";
+  const isAnyLocal = isTinyAsr || isLocalWhisper;
+  const localReady = isTinyAsr ? Boolean(tinyasrStatus?.ready) : Boolean(whisperStatus?.ready);
+  const engineLabel = isTinyAsr
     ? localReady
-      ? "当前使用本地 Whisper 离线转录（已就绪），点击可管理模型或切换引擎"
-      : "本地 Whisper 尚未完成安装，点击前往设置"
-    : "当前使用 DataMedia 官方云端转录，点击可切换本地引擎";
+      ? "TinyASR 极速"
+      : "TinyASR · 待下载"
+    : isLocalWhisper
+      ? localReady
+        ? "本地 Whisper"
+        : "本地 Whisper · 待安装"
+      : "官方云端";
+  const engineTooltip = isTinyAsr
+    ? localReady
+      ? "当前使用内置 TinyASR 极速引擎（支持离线与直播秒级字幕），点击管理模型或切换引擎"
+      : "TinyASR 尚未下载语言模型，点击前往一键下载（约 35 MB）"
+    : isLocalWhisper
+      ? localReady
+        ? "当前使用本地 Whisper 离线转录（已就绪），点击可管理模型或切换引擎"
+        : "本地 Whisper 尚未完成安装，点击前往设置"
+      : "当前使用 DataMedia 官方云端转录，点击可切换本地引擎";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -219,18 +270,20 @@ export default function TranscribeCenter({
         <Space wrap>
           <Tooltip title={engineTooltip}>
             <Button
-              icon={isLocalEngine ? <DesktopOutlined /> : <CloudOutlined />}
+              icon={
+                isTinyAsr ? (
+                  <ThunderboltOutlined />
+                ) : isLocalWhisper ? (
+                  <DesktopOutlined />
+                ) : (
+                  <CloudOutlined />
+                )
+              }
               onClick={onOpenEngineSettings}
             >
               <Space size={6}>
-                <span>
-                  {isLocalEngine
-                    ? localReady
-                      ? "本地 Whisper"
-                      : "本地 Whisper · 待安装"
-                    : "官方云端"}
-                </span>
-                {isLocalEngine ? (
+                <span>{engineLabel}</span>
+                {isAnyLocal ? (
                   <Badge status={localReady ? "success" : "warning"} />
                 ) : null}
                 <SettingOutlined style={{ opacity: 0.55 }} />
@@ -261,28 +314,29 @@ export default function TranscribeCenter({
         </Space>
       </div>
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-        <Segmented
-          value={sourceFilter}
-          onChange={(v) => setSourceFilter(String(v))}
-          options={[
-            { value: "all", label: `全部 (${counts.all})` },
-            { value: "drama", label: `短剧 (${counts.drama})` },
-            { value: "live", label: `直播 (${counts.live})` },
-            { value: "local", label: `本地 (${counts.local})` },
-          ]}
-        />
-        <Input
-          prefix={<SearchOutlined />}
-          placeholder="搜索标题或文稿内容..."
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
-          allowClear
-          style={{ flex: 1, minWidth: 220 }}
-        />
-      </div>
+      <div className="dm-card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+          <Segmented
+            value={sourceFilter}
+            onChange={(v) => setSourceFilter(String(v))}
+            options={[
+              { value: "all", label: `全部 (${counts.all})` },
+              { value: "drama", label: `短剧 (${counts.drama})` },
+              { value: "live", label: `直播 (${counts.live})` },
+              { value: "local", label: `本地 (${counts.local})` },
+            ]}
+          />
+          <Input
+            prefix={<SearchOutlined />}
+            placeholder="搜索标题或文稿内容..."
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            allowClear
+            style={{ flex: 1, minWidth: 220 }}
+          />
+        </div>
 
-      <Table<TranscribeTaskRow>
+        <Table<TranscribeTaskRow>
             rowKey="id"
             size="middle"
             dataSource={filtered}
@@ -295,8 +349,12 @@ export default function TranscribeCenter({
               emptyText: (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="暂无转文本任务，可在「下载列表」「直播监控」发起，或点击右上角添加本地文件"
-                />
+                  description="暂无转文本任务，可在「下载列表」「直播监控」发起，或直接添加本地音视频"
+                >
+                  <Button type="primary" icon={<FolderAddOutlined />} onClick={() => void handlePickLocal()}>
+                    添加本地音视频
+                  </Button>
+                </Empty>
               ),
             }}
             columns={[
@@ -338,8 +396,11 @@ export default function TranscribeCenter({
                 key: "status",
                 width: 130,
                 render: (_, r) => {
-                  const meta = STATUS_META[r.status] || { label: r.status, color: "default" };
-                  const activeState = ["preparing", "uploading", "transcribing"].includes(r.status);
+                  const isLiveStreaming = r.sourceType === "live" && !r.filePath && r.status === "transcribing";
+                  const meta = isLiveStreaming
+                    ? { label: "实时字幕中", color: "purple" }
+                    : STATUS_META[r.status] || { label: r.status, color: "default" };
+                  const activeState = !isLiveStreaming && ["preparing", "uploading", "transcribing"].includes(r.status);
                   return (
                     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                       <Tag color={meta.color} style={{ width: "fit-content", margin: 0 }}>
@@ -353,56 +414,60 @@ export default function TranscribeCenter({
               {
                 title: "操作",
                 key: "actions",
-                width: 195,
-                render: (_, r) => (
-                  <Space size={4}>
-                    {r.status === "completed" ? (
-                      <>
+                width: 210,
+                render: (_, r) => {
+                  const hasTranscript = Boolean(r.transcript.trim());
+                  return (
+                    <Space size={4}>
+                      {r.status === "completed" || hasTranscript ? (
+                        <>
+                          <Button
+                            size="small"
+                            type="primary"
+                            icon={<EyeOutlined />}
+                            onClick={() => openFullPreview(r, true)}
+                          >
+                            预览
+                          </Button>
+                          <Tooltip title="复制文字">
+                            <Button
+                              size="small"
+                              icon={<CopyOutlined />}
+                              onClick={() => void handleCopy(r.transcript)}
+                            />
+                          </Tooltip>
+                          <Tooltip title="导出 TXT 文本">
+                            <Button
+                              size="small"
+                              icon={<DownloadOutlined />}
+                              onClick={() => void handleExportOne(r, "txt", false)}
+                            />
+                          </Tooltip>
+                        </>
+                      ) : r.status === "failed" ? (
                         <Button
                           size="small"
-                          type="primary"
-                          icon={<EyeOutlined />}
-                          onClick={() => openFullPreview(r, true)}
+                          icon={<ReloadOutlined />}
+                          onClick={() => void transcribeQueue.retry(r.id)}
                         >
-                          预览
+                          重试
                         </Button>
-                        <Tooltip title="复制文字">
-                          <Button
-                            size="small"
-                            icon={<CopyOutlined />}
-                            onClick={() => void handleCopy(r.transcript)}
-                          />
-                        </Tooltip>
-                        <Tooltip title="导出文本">
-                          <Button
-                            size="small"
-                            icon={<DownloadOutlined />}
-                            onClick={() => void handleExportOne(r, "txt", false)}
-                          />
-                        </Tooltip>
-                      </>
-                    ) : r.status === "failed" ? (
-                      <Button
-                        size="small"
-                        icon={<ReloadOutlined />}
-                        onClick={() => void transcribeQueue.retry(r.id)}
+                      ) : null}
+                      <Popconfirm
+                        title="删除这条转文本记录？"
+                        okText="删除"
+                        cancelText="取消"
+                        onConfirm={() => void transcribeQueue.remove(r.id)}
                       >
-                        重试
-                      </Button>
-                    ) : null}
-                    <Popconfirm
-                      title="删除这条转文本记录？"
-                      okText="删除"
-                      cancelText="取消"
-                      onConfirm={() => void transcribeQueue.remove(r.id)}
-                    >
-                      <Button size="small" danger icon={<DeleteOutlined />} />
-                    </Popconfirm>
-                  </Space>
-                ),
+                        <Button size="small" danger icon={<DeleteOutlined />} />
+                      </Popconfirm>
+                    </Space>
+                  );
+                },
               },
             ]}
           />
+      </div>
 
       <TranscriptDetailModal
         task={previewTask}
