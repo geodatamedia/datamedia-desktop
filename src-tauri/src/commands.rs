@@ -464,6 +464,15 @@ pub fn live_save_record_prefs(
 }
 
 #[tauri::command]
+pub async fn live_test_webhook(url: String) -> Result<(), String> {
+    dm_live::send_webhook_notice_result(
+        &url,
+        "✅ DataMedia 直播监控测试通知\n群机器人连接成功，开播提醒与关键词/礼物告警将实时推送至此。",
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn live_start_room(live: State<'_, LiveMonitorHub>, id: String) -> Result<(), String> {
     live.start_room(&id).await;
     Ok(())
@@ -497,20 +506,25 @@ pub async fn live_focus_room(
 }
 
 #[tauri::command]
-pub fn live_list_events(
+pub async fn live_list_events(
     db: State<'_, Arc<Database>>,
     room_key: Option<String>,
     event_type: Option<String>,
     alerts_only: Option<bool>,
     limit: Option<usize>,
 ) -> Result<Vec<LiveEventRow>, String> {
-    db.list_live_events(
-        room_key.as_deref(),
-        event_type.as_deref(),
-        alerts_only.unwrap_or(false),
-        limit.unwrap_or(200),
-    )
-    .map_err(|error| error.to_string())
+    let db = db.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        db.list_live_events(
+            room_key.as_deref(),
+            event_type.as_deref(),
+            alerts_only.unwrap_or(false),
+            limit.unwrap_or(120),
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

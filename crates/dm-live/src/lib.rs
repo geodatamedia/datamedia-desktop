@@ -16,7 +16,7 @@ pub use hub::{
     LiveDashboardSnapshot, LiveEventPush, LiveHubEvent, LiveMonitorHub, LiveRecordReady,
     LiveRoomSnapshot, SignFuture, WsSigner,
 };
-pub use session::{RealtimeAsrHandler, RealtimeStreamRequest};
+pub use session::{send_webhook_notice_result, RealtimeAsrHandler, RealtimeStreamRequest};
 
 static PRNG_STATE: AtomicU64 = AtomicU64::new(0);
 

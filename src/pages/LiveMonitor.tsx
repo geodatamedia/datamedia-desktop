@@ -37,7 +37,7 @@ import {
   Tag,
   Tooltip,
 } from "antd";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   douyinListAccounts,
@@ -72,9 +72,11 @@ import {
   type LiveRoomSnapshot,
   type Page,
   type TinyAsrStatus,
+  type UserProfile,
   type WhisperStatus,
 } from "../api";
 import { errorText, formatBytes } from "../format";
+import { resolveLiveEntitlement } from "../lib/membership";
 import { transcribeQueue } from "../lib/transcribeQueue";
 import {
   ADD_PRESETS,
@@ -91,14 +93,17 @@ import RoomDetailDrawer from "./live/RoomDetailDrawer";
 
 export default function LiveMonitor({
   active,
+  profile,
   onNavigate,
   onOpenEngineSettings,
 }: {
   active: boolean;
+  profile?: UserProfile | null;
   onNavigate: (next: Page) => void;
   onOpenEngineSettings?: () => void;
 }) {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
+  const entitlement = useMemo(() => resolveLiveEntitlement(profile), [profile]);
 
   const [mainTab, setMainTab] = useState<"rooms" | "recordings">("rooms");
   const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
@@ -282,9 +287,12 @@ export default function LiveMonitor({
           roomKey,
           eventType: tab === "chat" || tab === "gift" ? tab : undefined,
           alertsOnly: tab === "alert",
-          limit: 300,
+          limit: 120,
         });
-        setEvents(list);
+        if (focusedRoomIdRef.current !== roomKey || eventTabRef.current !== tab) return;
+        startTransition(() => {
+          setEvents(list);
+        });
       } catch (e) {
         message.error(errorText(e));
       } finally {
@@ -297,11 +305,15 @@ export default function LiveMonitor({
   useEffect(() => {
     if (!isDesktop) return;
     void liveFocusRoom(focusedRoomId);
-    if (focusedRoomId) {
-      void loadRoomEvents(focusedRoomId, eventTab);
-    } else {
+    if (!focusedRoomId) {
       setEvents([]);
+      return;
     }
+    // 让 Drawer 滑入动画先顺滑起帧，再异步加载历史互动记录，避免点击瞬间卡顿
+    const timer = window.setTimeout(() => {
+      void loadRoomEvents(focusedRoomId, eventTab);
+    }, 90);
+    return () => window.clearTimeout(timer);
   }, [focusedRoomId, eventTab, loadRoomEvents]);
 
   const focusedCaption = focusedRoomId ? liveCaptions[focusedRoomId] : undefined;
@@ -520,6 +532,65 @@ export default function LiveMonitor({
     [accounts],
   );
 
+  const runningRoomCount = useMemo(
+    () => dashboard.rooms.filter((r) => r.status !== "idle").length,
+    [dashboard.rooms],
+  );
+
+  const showVipUpgradePrompt = useCallback(
+    (content: string) => {
+      modal.confirm({
+        title: "已达到当前并发监控上限",
+        content,
+        okText: "查看会员权益",
+        cancelText: "稍后再说",
+        onOk: () => onNavigate("profile"),
+      });
+    },
+    [modal, onNavigate],
+  );
+
+  const handleStartRoom = useCallback(
+    async (id: string) => {
+      const target = dashboard.rooms.find((r) => r.id === id);
+      if (target && target.status !== "idle") return;
+      if (runningRoomCount >= entitlement.maxConcurrentRooms) {
+        showVipUpgradePrompt(
+          `当前「${entitlement.tierLabel}」最多同时监控 ${entitlement.maxConcurrentRooms} 个直播间。升级 VIP 会员可解锁 10~30 路并发值守录制，以及飞书 / 企业微信 / 钉钉群机器人实时告警。`,
+        );
+        return;
+      }
+      await liveStartRoom(id);
+    },
+    [dashboard.rooms, entitlement, runningRoomCount, showVipUpgradePrompt],
+  );
+
+  const handleStartAll = useCallback(async () => {
+    const idleRooms = dashboard.rooms.filter((r) => r.status === "idle");
+    if (idleRooms.length === 0) {
+      message.info("所有直播间已在监控中");
+      return;
+    }
+    const remaining = Math.max(0, entitlement.maxConcurrentRooms - runningRoomCount);
+    if (remaining <= 0) {
+      showVipUpgradePrompt(
+        `当前「${entitlement.tierLabel}」最多同时监控 ${entitlement.maxConcurrentRooms} 个直播间（已运行 ${runningRoomCount} 路）。升级 VIP 会员可解锁 10~30 路并发值守与 Webhook 告警。`,
+      );
+      return;
+    }
+    if (idleRooms.length <= remaining) {
+      await liveStartAll();
+      message.success("已启动全部监控");
+      return;
+    }
+    for (const room of idleRooms.slice(0, remaining)) {
+      await liveStartRoom(room.id);
+    }
+    message.warning(
+      `已按「${entitlement.tierLabel}」上限启动 ${remaining} 个直播间（上限 ${entitlement.maxConcurrentRooms} 路），升级 VIP 可解锁更多并发`,
+    );
+  }, [dashboard.rooms, entitlement, message, runningRoomCount, showVipUpgradePrompt]);
+
   const lowDisk =
     dashboard.diskFreeBytes > 0 &&
     dashboard.diskFreeBytes < (recordPrefs?.minFreeGb ?? 2) * 1024 * 1024 * 1024;
@@ -529,7 +600,17 @@ export default function LiveMonitor({
       {/* 头部标题与核心操作 */}
       <div className="dm-page-header">
         <div>
-          <h1 className="dm-page-title">多平台直播监控与录制</h1>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <h1 className="dm-page-title" style={{ margin: 0 }}>多平台直播监控与录制</h1>
+            <Tag
+              color={entitlement.isVip ? "purple" : "default"}
+              style={{ margin: 0, cursor: entitlement.isVip ? "default" : "pointer", fontWeight: 500 }}
+              onClick={entitlement.isVip ? undefined : () => onNavigate("profile")}
+            >
+              {entitlement.tierLabel} · 并发 {runningRoomCount}/{entitlement.maxConcurrentRooms} 路
+              {!entitlement.isVip ? " · 升级" : ""}
+            </Tag>
+          </div>
           <p className="dm-page-subtitle">
             支持抖音、B站、快手、虎牙、小红书、TikTok 开播自动值守录制、分段封装与 TinyASR 边播边转实时字幕（抖音/B站支持实时弹幕礼物）
           </p>
@@ -546,7 +627,7 @@ export default function LiveMonitor({
               <Button
                 icon={<PlayCircleOutlined />}
                 disabled={dashboard.totalRooms === 0}
-                onClick={() => void liveStartAll().then(() => message.success("已启动全部监控"))}
+                onClick={() => void handleStartAll()}
               >
                 全部启动
               </Button>
@@ -732,7 +813,7 @@ export default function LiveMonitor({
                   key={r.id}
                   room={r}
                   liveCaption={liveCaptions[r.id]}
-                  onStart={(id) => void liveStartRoom(id)}
+                  onStart={(id) => void handleStartRoom(id)}
                   onStop={(id) => void liveStopRoom(id)}
                   onToggleRec={(room) => void handleToggleRec(room)}
                   onFocus={(id) => {
@@ -864,7 +945,7 @@ export default function LiveMonitor({
                           size="small"
                           type={running ? "default" : "primary"}
                           icon={running ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
-                          onClick={() => void (running ? liveStopRoom(r.id) : liveStartRoom(r.id))}
+                          onClick={() => void (running ? liveStopRoom(r.id) : handleStartRoom(r.id))}
                         >
                           {running ? "停止" : "启动"}
                         </Button>
@@ -1207,6 +1288,11 @@ export default function LiveMonitor({
       <RecordPrefsDrawer
         open={prefsOpen}
         diskFreeBytes={dashboard.diskFreeBytes}
+        entitlement={entitlement}
+        onOpenUpgrade={() => {
+          setPrefsOpen(false);
+          onNavigate("profile");
+        }}
         onClose={() => setPrefsOpen(false)}
         onSaved={(saved) => setRecordPrefs(saved)}
       />

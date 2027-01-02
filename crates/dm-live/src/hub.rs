@@ -17,7 +17,9 @@ use crate::douyin::{
     LiveError, ResolvedRoom, DEFAULT_UA,
 };
 use crate::platforms::{resolve_platform_room, Platform};
-use crate::session::{RealtimeAsrHandler, RecordingSession, RecordingStateDelta};
+use crate::session::{
+    send_webhook_notice, RealtimeAsrHandler, RecordingSession, RecordingStateDelta,
+};
 
 pub type SignFuture<'a> = Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
 
@@ -218,6 +220,7 @@ pub struct LiveMonitorHub {
     ffmpeg_path: Arc<RwLock<PathBuf>>,
     realtime_asr: Arc<RwLock<Option<Arc<dyn RealtimeAsrHandler>>>>,
     ramp_sem: Arc<Semaphore>,
+    alert_webhook_cd: Arc<Mutex<HashMap<String, Instant>>>,
     writer_tx: mpsc::Sender<NewLiveEvent>,
     ui_tx: mpsc::UnboundedSender<LiveHubEvent>,
 }
@@ -243,6 +246,7 @@ impl LiveMonitorHub {
             ffmpeg_path: Arc::new(RwLock::new(PathBuf::from("ffmpeg"))),
             realtime_asr: Arc::new(RwLock::new(None)),
             ramp_sem: Arc::new(Semaphore::new(4)),
+            alert_webhook_cd: Arc::new(Mutex::new(HashMap::new())),
             writer_tx,
             ui_tx,
         };
@@ -1618,6 +1622,39 @@ impl LiveMonitorHub {
                 .await
                 .as_deref()
                 == Some(ev.room_key.as_str());
+
+        if ev.is_alert {
+            if let Ok(prefs) = self.db.get_live_record_prefs() {
+                let wh = prefs.notify_webhook_url.trim().to_string();
+                if !wh.is_empty() {
+                    let should_send = {
+                        let mut cd = self.alert_webhook_cd.lock().await;
+                        let now = Instant::now();
+                        match cd.get(&ev.room_key) {
+                            Some(prev) if now.duration_since(*prev) < Duration::from_secs(20) => false,
+                            _ => {
+                                cd.insert(ev.room_key.clone(), now);
+                                true
+                            }
+                        }
+                    };
+                    if should_send {
+                        let title = if ev.event_type == "gift" {
+                            "🎁 大额礼物提醒"
+                        } else {
+                            "🔔 直播关键词提醒"
+                        };
+                        let msg = format!(
+                            "{title}\n主播：{anchor_name}\n观众：{}\n内容：{}",
+                            ev.user_name, ev.content
+                        );
+                        tokio::spawn(async move {
+                            send_webhook_notice(&wh, &msg).await;
+                        });
+                    }
+                }
+            }
+        }
 
         if should_push_ui {
             let _ = self.ui_tx.send(LiveHubEvent::Event(LiveEventPush {

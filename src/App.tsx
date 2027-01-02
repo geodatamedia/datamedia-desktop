@@ -351,6 +351,7 @@ export default function App({
               {id === "live" ? (
                 <LiveMonitor
                   active={page === "live"}
+                  profile={profile}
                   onNavigate={openPage}
                   onOpenEngineSettings={() => {
                     setSettingsTab("transcribe");

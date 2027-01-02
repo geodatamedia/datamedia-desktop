@@ -150,6 +150,7 @@ pub fn run() {
             commands::live_delete_recording,
             commands::live_get_record_prefs,
             commands::live_save_record_prefs,
+            commands::live_test_webhook,
             commands::live_start_room,
             commands::live_stop_room,
             commands::live_start_all,

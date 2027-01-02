@@ -1443,6 +1443,10 @@ export function liveSaveRecordPrefs(prefs: LiveRecordPrefs): Promise<LiveRecordP
   return invoke("live_save_record_prefs", { prefs });
 }
 
+export function liveTestWebhook(url: string): Promise<void> {
+  return invoke("live_test_webhook", { url });
+}
+
 export function liveStartRoom(id: string): Promise<void> {
   return invoke("live_start_room", { id });
 }

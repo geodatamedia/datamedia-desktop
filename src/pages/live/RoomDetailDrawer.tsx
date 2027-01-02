@@ -25,7 +25,7 @@ import {
   Tag,
   Tooltip,
 } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   liveClearEvents,
@@ -75,7 +75,7 @@ function fmtSrtTs(sec: number): string {
   return `${h}:${m}:${s},${rem}`;
 }
 
-export default function RoomDetailDrawer({
+function RoomDetailDrawer({
   room,
   events,
   loadingEvents,
@@ -98,6 +98,7 @@ export default function RoomDetailDrawer({
   const [eventKeyword, setEventKeyword] = useState("");
   const [togglingRealtime, setTogglingRealtime] = useState(false);
   const [pinnedToBottom, setPinnedToBottom] = useState(true);
+  const [visibleEventCount, setVisibleEventCount] = useState(80);
   const captionScrollRef = useRef<HTMLDivElement | null>(null);
 
   // 切换房间时重置搜索与滚动锁定
@@ -105,6 +106,7 @@ export default function RoomDetailDrawer({
     setCaptionKeyword("");
     setEventKeyword("");
     setPinnedToBottom(true);
+    setVisibleEventCount(80);
   }, [room?.id]);
 
   // 仅当用户处于底部附近且未在搜索时自动滚底，避免阅读历史时抢滚动条
@@ -231,6 +233,7 @@ export default function RoomDetailDrawer({
     <Drawer
       open={Boolean(room)}
       onClose={onClose}
+      destroyOnHidden
       width={supportsDanmaku ? "min(1080px, 92vw)" : "min(740px, 88vw)"}
       styles={{ body: { padding: "14px 18px", display: "flex", flexDirection: "column", gap: 12 } }}
       title={
@@ -687,58 +690,89 @@ export default function RoomDetailDrawer({
                     />
                   </div>
                 ) : (
-                  filteredEvents.map((ev) => (
-                    <div
-                      key={`${ev.id}-${ev.createdAt}`}
-                      style={{
-                        padding: "6px 8px",
-                        borderRadius: 7,
-                        fontSize: 12.5,
-                        lineHeight: 1.5,
-                        border: ev.isAlert
-                          ? "1px solid rgba(220,38,38,0.4)"
-                          : "1px solid transparent",
-                        background: ev.isAlert
-                          ? "rgba(220,38,38,0.08)"
-                          : ev.eventType === "gift"
-                            ? "rgba(217,119,6,0.08)"
-                            : "rgba(148,163,184,0.05)",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
-                        <span
-                          className="tabular-nums"
-                          style={{ fontSize: 11, opacity: 0.45, fontFamily: "monospace" }}
-                        >
-                          {formatTime(ev.createdAt)}
-                        </span>
-                        {ev.eventType === "gift" ? (
-                          <Tag color="gold" style={{ margin: 0, fontSize: 11, lineHeight: "16px" }}>
-                            礼物
-                          </Tag>
-                        ) : null}
-                        {ev.isAlert ? (
-                          <Tag
-                            color="red"
-                            icon={<AlertOutlined />}
-                            style={{ margin: 0, fontSize: 11, lineHeight: "16px" }}
+                  <>
+                    {filteredEvents.slice(0, visibleEventCount).map((ev) => (
+                      <div
+                        key={`${ev.id}-${ev.createdAt}`}
+                        style={{
+                          padding: "6px 8px",
+                          borderRadius: 7,
+                          fontSize: 12.5,
+                          lineHeight: 1.5,
+                          border: ev.isAlert
+                            ? "1px solid rgba(220,38,38,0.4)"
+                            : "1px solid transparent",
+                          background: ev.isAlert
+                            ? "rgba(220,38,38,0.08)"
+                            : ev.eventType === "gift"
+                              ? "rgba(217,119,6,0.08)"
+                              : "rgba(148,163,184,0.05)",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
+                          <span
+                            className="tabular-nums"
+                            style={{ fontSize: 11, opacity: 0.45, fontFamily: "monospace" }}
                           >
-                            提醒
-                          </Tag>
-                        ) : null}
-                        <span style={{ fontWeight: 600 }}>
-                          {eventKeyword.trim()
-                            ? highlightMatch(ev.userName || ev.userId || "匿名观众", eventKeyword)
-                            : ev.userName || ev.userId || "匿名观众"}
-                        </span>
-                        <span style={{ wordBreak: "break-word" }}>
-                          {eventKeyword.trim()
-                            ? highlightMatch(ev.content, eventKeyword)
-                            : ev.content}
-                        </span>
+                            {formatTime(ev.createdAt)}
+                          </span>
+                          {ev.eventType === "gift" ? (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                lineHeight: "16px",
+                                padding: "0 5px",
+                                borderRadius: 4,
+                                background: "rgba(217,119,6,0.16)",
+                                color: "#b45309",
+                                fontWeight: 500,
+                              }}
+                            >
+                              礼物
+                            </span>
+                          ) : null}
+                          {ev.isAlert ? (
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 3,
+                                fontSize: 11,
+                                lineHeight: "16px",
+                                padding: "0 5px",
+                                borderRadius: 4,
+                                background: "rgba(220,38,38,0.14)",
+                                color: "#dc2626",
+                                fontWeight: 500,
+                              }}
+                            >
+                              <AlertOutlined />
+                              提醒
+                            </span>
+                          ) : null}
+                          <span style={{ fontWeight: 600 }}>
+                            {eventKeyword.trim()
+                              ? highlightMatch(ev.userName || ev.userId || "匿名观众", eventKeyword)
+                              : ev.userName || ev.userId || "匿名观众"}
+                          </span>
+                          <span style={{ wordBreak: "break-word" }}>
+                            {eventKeyword.trim()
+                              ? highlightMatch(ev.content, eventKeyword)
+                              : ev.content}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    ))}
+                    {filteredEvents.length > visibleEventCount ? (
+                      <Button
+                        size="small"
+                        type="link"
+                        onClick={() => setVisibleEventCount((c) => c + 100)}
+                      >
+                        加载更多（剩余 {filteredEvents.length - visibleEventCount} 条）
+                      </Button>
+                    ) : null}
+                  </>
                 )}
               </div>
             </section>
@@ -748,3 +782,5 @@ export default function RoomDetailDrawer({
     </Drawer>
   );
 }
+
+export default memo(RoomDetailDrawer);

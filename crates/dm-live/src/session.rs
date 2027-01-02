@@ -521,18 +521,16 @@ pub(crate) fn save_finished_recording(
     let _ = db.upsert_live_recording(&row);
 }
 
-/// 发送飞书 / 企业微信 / 钉钉 Webhook 文本通知（自动识别格式）。
-pub(crate) async fn send_webhook_notice(url: &str, text: &str) {
+/// 发送飞书 / 企业微信 / 钉钉 Webhook 文本通知（自动识别格式，返回详细错误供测试按钮反馈）。
+pub async fn send_webhook_notice_result(url: &str, text: &str) -> Result<(), String> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("http") {
-        return;
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err("请输入以 http:// 或 https:// 开头的 Webhook 地址".into());
     }
-    let Ok(client) = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
         .build()
-    else {
-        return;
-    };
+        .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
     let lower = trimmed.to_ascii_lowercase();
     let payload = if lower.contains("feishu.cn") || lower.contains("larksuite.com") {
         serde_json::json!({
@@ -545,10 +543,39 @@ pub(crate) async fn send_webhook_notice(url: &str, text: &str) {
             "text": { "content": text }
         })
     };
-    let _ = client
+    let resp = client
         .post(trimmed)
         .header("Content-Type", "application/json")
         .body(payload.to_string())
         .send()
-        .await;
+        .await
+        .map_err(|e| format!("请求失败: {e}"))?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("Webhook 返回 HTTP {}: {}", status.as_u16(), body.chars().take(120).collect::<String>()));
+    }
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
+        let code = json
+            .get("code")
+            .or_else(|| json.get("errcode"))
+            .or_else(|| json.get("StatusCode"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        if code != 0 {
+            let msg = json
+                .get("msg")
+                .or_else(|| json.get("errmsg"))
+                .or_else(|| json.get("StatusMessage"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("未知错误");
+            return Err(format!("群机器人拒绝推送（{code}）：{msg}"));
+        }
+    }
+    Ok(())
+}
+
+/// 静默发送飞书 / 企业微信 / 钉钉 Webhook 文本通知。
+pub(crate) async fn send_webhook_notice(url: &str, text: &str) {
+    let _ = send_webhook_notice_result(url, text).await;
 }

@@ -3,6 +3,7 @@ import {
   FolderOpenOutlined,
   HddOutlined,
   SafetyCertificateOutlined,
+  SendOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import { App as AntApp, Button, Drawer, Input, InputNumber, Select, Space, Switch, Tag } from "antd";
@@ -11,10 +12,12 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {
   liveGetRecordPrefs,
   liveSaveRecordPrefs,
+  liveTestWebhook,
   pickDirectory,
   type LiveRecordPrefs,
 } from "../../api";
 import { errorText, formatBytes } from "../../format";
+import type { LiveEntitlement } from "../../lib/membership";
 
 const DEFAULT_PREFS: LiveRecordPrefs = {
   saveDir: "",
@@ -98,17 +101,22 @@ function SettingRow({
 export default function RecordPrefsDrawer({
   open,
   diskFreeBytes,
+  entitlement,
+  onOpenUpgrade,
   onClose,
   onSaved,
 }: {
   open: boolean;
   diskFreeBytes: number;
+  entitlement: LiveEntitlement;
+  onOpenUpgrade?: () => void;
   onClose: () => void;
   onSaved: (prefs: LiveRecordPrefs) => void;
 }) {
   const { message } = AntApp.useApp();
   const [prefs, setPrefs] = useState<LiveRecordPrefs>(DEFAULT_PREFS);
   const [saving, setSaving] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -129,7 +137,10 @@ export default function RecordPrefsDrawer({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const saved = await liveSaveRecordPrefs(prefs);
+      const payload: LiveRecordPrefs = entitlement.webhookEnabled
+        ? prefs
+        : { ...prefs, notifyWebhookUrl: "" };
+      const saved = await liveSaveRecordPrefs(payload);
       message.success("录制设置已保存");
       onSaved(saved);
       onClose();
@@ -137,6 +148,23 @@ export default function RecordPrefsDrawer({
       message.error(errorText(e));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestWebhook = async () => {
+    const url = prefs.notifyWebhookUrl.trim();
+    if (!url) {
+      message.warning("请先填写群机器人 Webhook 地址");
+      return;
+    }
+    setTestingWebhook(true);
+    try {
+      await liveTestWebhook(url);
+      message.success("测试通知已发送，请在群内查收");
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setTestingWebhook(false);
     }
   };
 
@@ -310,15 +338,45 @@ export default function RecordPrefsDrawer({
 
           <div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-              <span style={{ fontSize: 12.5, fontWeight: 500, color: "var(--dm-text)" }}>Webhook 推送</span>
-              <span style={{ fontSize: 11.5, color: "var(--dm-text-muted)" }}>可选 · 飞书 / 企微 / 钉钉</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 500, color: "var(--dm-text)" }}>
+                Webhook 群机器人推送
+                <Tag color={entitlement.webhookEnabled ? "purple" : "gold"} style={{ margin: 0, fontSize: 11, lineHeight: "18px", padding: "0 6px" }}>
+                  VIP
+                </Tag>
+              </span>
+              <span style={{ fontSize: 11.5, color: "var(--dm-text-muted)" }}>飞书 / 企微 / 钉钉</span>
             </div>
-            <Input
-              value={prefs.notifyWebhookUrl}
-              onChange={(e) => setPrefs((p) => ({ ...p, notifyWebhookUrl: e.target.value }))}
-              placeholder="粘贴群机器人地址，留空仅应用内提醒"
-              allowClear
-            />
+            <Space.Compact style={{ width: "100%" }}>
+              <Input
+                value={prefs.notifyWebhookUrl}
+                disabled={!entitlement.webhookEnabled}
+                onChange={(e) => setPrefs((p) => ({ ...p, notifyWebhookUrl: e.target.value }))}
+                placeholder={
+                  entitlement.webhookEnabled
+                    ? "粘贴飞书 / 企微 / 钉钉群机器人 Webhook 地址"
+                    : "升级 VIP 会员解锁群机器人实时推送"
+                }
+                allowClear
+              />
+              <Button
+                icon={<SendOutlined />}
+                loading={testingWebhook}
+                disabled={!entitlement.webhookEnabled || !prefs.notifyWebhookUrl.trim()}
+                onClick={() => void handleTestWebhook()}
+              >
+                测试
+              </Button>
+            </Space.Compact>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 5, gap: 8 }}>
+              <span style={{ fontSize: 11.5, color: "var(--dm-text-muted)" }}>
+                自动推送开播提醒、录制完成、弹幕关键词与大额礼物告警
+              </span>
+              {!entitlement.webhookEnabled && onOpenUpgrade ? (
+                <Button type="link" size="small" style={{ padding: 0, height: "auto", fontSize: 12 }} onClick={onOpenUpgrade}>
+                  升级解锁
+                </Button>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>

@@ -29,6 +29,7 @@ commands.allow = [
   "live_delete_recording",
   "live_get_record_prefs",
   "live_save_record_prefs",
+  "live_test_webhook",
   "live_start_room",
   "live_stop_room",
   "live_start_all",
